@@ -5,6 +5,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added — Phase 4 (`TASK-4.1`)
+- Implemented `aerowall-studio` (`#![forbid(unsafe_code)]`, `eframe 0.31` / `egui 0.31` `glow` + native Win32 `rfd 0.15`):
+  - `config.rs`: CLI parser (`--db-path`, `--pipe-name`, `--mutex-name`, `--edit-layout`, `--smoke-exit-after-ms`) and Studio Single-Instance Mutex.
+  - `ipc_client.rs`: Non-blocking Condvar Named Pipe IPC client with latest-value slider coalescing (`2.55 ms` for 20-drag burst) and `2 s` engine status polling.
+  - `geocoding.rs`: `400 ms` `GeocodingDebouncer` (`>= 2` chars, `GAP-07`) and background `reqwest::blocking` + `rustls` TLS 1.2+ Open-Meteo Geocoding worker.
+  - `controller.rs`: Headless-testable `StudioController` with `300 ms` debounced SQLite WAL persistence, full Preset CRUD + last-preset guard, `.awpreset`/TOML/Base64 (`AWP1:`) import/export, Whitelist CRUD, HKCU startup sync, and WCAG 2.1 contrast ratio checker (`NFR-USE-01`).
+  - `ui/` & `app.rs`: Dark-glass 4-tab Studio UI (**Weather & Scene** with Basic/Advanced layering, **Widgets**, **Presets**, **System & Power**) with Windows `segoeui.ttf` Vietnamese Unicode font support and complete RAM release on close (`GAP-01`).
+- Added `ADR-013`, `studio_controller` integration tests (52/52 workspace tests passing), and `--release` live Studio window smoke verification (`11.17 MB` binary, `EXIT_CODE=0`).
+
 ### Added — Phase 3 Milestone (`TASK-3.2`)
 - Implemented `aerowall-win32::watchdog` (`ForegroundWindowSample`, `PowerStatus`, `is_ignored_system_window`, `matches_whitelist` for `Exact`/`Prefix`/`Contains`, `rect_coverage_ratio`, `should_autopause` for `Fullscreen`/`Maximized`/`PerMonitor` + `>= 95%` Borderless Fullscreen, and live `query_foreground_window` / `query_power_status` probes).
 - Implemented `aerowall-win32::startup` (`OwnedRegKey` RAII, UAC-free `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` management via `is_startup_enabled`/`set_startup_enabled`, plus isolated subkey test helpers).
