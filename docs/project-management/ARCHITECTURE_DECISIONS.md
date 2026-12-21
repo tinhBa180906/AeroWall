@@ -50,3 +50,13 @@
   - Route attachment through `WallpaperAttachStrategy`: `Win11_24H2RaisedDesktopStrategy` (parent to `Progman`, Z-order directly behind `SHELLDLL_DefView`) vs `LegacyWorkerWStrategy` (parent to sibling `WorkerW`).
   - Enforce `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` (`EC-01`), register `"TaskbarCreated"` (`FR-SHELL-02`), and refresh static Windows wallpaper via `SPI_GETDESKWALLPAPER` / `SPI_SETDESKWALLPAPER` (`SPIF_SENDCHANGE`, `RedrawWindow` fallback) on detach (`FR-SHELL-04`).
 - **Consequences:** Reliable wallpaper attachment on both Windows 10/11 legacy and Windows 11 24H2+ without UAC elevation or global hooks, and zero residual desktop frame artifacts on exit.
+
+## ADR-008: Per-Monitor V2 DPI Awareness, `wgpu` Low-Power sRGB Pipeline & Frame Pacing (`TASK-1.4`)
+- **Status:** Accepted
+- **Context:** Without Per-Monitor V2 DPI awareness, Windows virtualizes monitor dimensions and DPI scale (e.g., reporting `1280x800 @ 1.0x` on a HiDPI laptop panel), causing blurry surfaces and misaligned `Progman` coordinates. Furthermore, 24/7 rendering must minimize laptop dGPU wakeups, preserve HDR/Night Light color fidelity (`EC-03`), and drop to `0 FPS` / `0%` GPU when paused.
+- **Decision:**
+  - Invoke `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)` at the very start of `aerowall-engine::main()` before any display or `winit` call.
+  - Initialize `wgpu` with backend priority `DX12 -> Vulkan -> GL/DX11`, `PowerPreference::LowPower`, `MemoryHints::MemoryUsage`, `sRGB` swapchain format (`is_srgb()`), and `PresentMode::Fifo`.
+  - Render the Phase 1 time-of-day atmospheric sky gradient via a single vertex-buffer-free full-screen triangle (`sky.wgsl`) with triangular-PDF dithering and automatic `SurfaceError::Lost | Outdated` reconfiguration.
+  - Pace active rendering via `winit` `ControlFlow::WaitUntil(next_frame_at)` and halt submissions completely via `ControlFlow::Wait` (`0 FPS`) when paused.
+- **Consequences:** Crisp native physical resolution, low CPU/GPU overhead, HDR/Night Light accuracy, and clean `0%` GPU idle behavior when paused.
