@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added — Phase 3 (`TASK-3.1`)
+- Implemented `aerowall-engine::renderer::widget_format` (`WidgetDataContext`, panic-safe `format_clock`, `format_date_safe` with fallback, `format_weather_badge` supporting `°C`/`°F` and Vietnamese Unicode, `parse_hex_rgba`).
+- Integrated `glyphon 0.8` (`cosmic-text 0.12`) as Layer 3 inside `SkyRenderer`'s single `wgpu::RenderPass` (`WidgetRenderer` with Windows system font discovery, HiDPI scaling, `aerowall_core::layout` positioning + Safe-Area clamping, Drop Shadows, dirty-check shaping cache, and `TextAtlas::trim()`).
+- Wired `IpcRequest::ApplyLiveWidgetLayout` hot-reload and live `MonitorRect` / DPI updates into `EngineState` and `app.rs`.
+- Added `ADR-011`, widget formatting unit tests, live `ApplyLiveWidgetLayout` IPC smoke verification, and `--release` memory benchmark.
+
 ### Added — Phase 2 Milestone (`TASK-2.2`)
 - Upgraded `aerowall-win32::memory` (`ProcessMemoryMetrics`, `query_current_process_memory`) to report both `WorkingSetSize` and `PrivateUsage` via `PROCESS_MEMORY_COUNTERS_EX`.
 - Implemented `aerowall-engine::renderer::transition` (`WeatherTransition` cubic smoothstep: `2.5s` for weather/preset updates, `0.08s` for live override sliders, `dt` clamped to `0.25s`).

@@ -8,7 +8,8 @@
 | `TASK-1.3` | Phase 1 | Win32 Desktop Shell Strategy (Win10 & Win11 24H2+), Multi-Monitor/DPI & Single-Instance Mutex | `aerowall-win32` | `DONE` | `feature/task-1-3-win32-wallpaper-shell` | Merged to `main` (`73610c5`) |
 | `TASK-1.4` | Phase 1 | Phase 1 Milestone PoC: `aerowall-engine` Runtime, `wgpu` Sky Shader, Desktop Attach & IPC Wiring | `aerowall-engine`, `aerowall-win32` | `DONE` | `feature/task-1-4-engine-wgpu-poc` | Merged to `main` (`0f25377`) |
 | `TASK-2.1` | Phase 2 | Open-Meteo Weather & Geocoding Client, WMO/Solar Mapping, Offline Cache & Sync Worker | `aerowall-core`, `aerowall-engine` | `DONE` | `feature/task-2-1-open-meteo-weather-pipeline` | Merged to `main` (`8e3e5ff`) |
-| `TASK-2.2` | Phase 2 | Phase 2 Milestone: FBM Clouds, `2,400` GPU Particles, Art Styles, Smooth Transitions & `TD-01` Memory | `aerowall-engine`, `aerowall-win32` | `DONE` | `feature/task-2-2-weather-shaders-and-memory` | `atmosphere.wgsl` + `particles.wgsl`, `CUSTOM_BG`, `2.5s`/`0.08s` lerp, `PrivateUsage` |
+| `TASK-2.2` | Phase 2 | Phase 2 Milestone: FBM Clouds, `2,400` GPU Particles, Art Styles, Smooth Transitions & `TD-01` Memory | `aerowall-engine`, `aerowall-win32` | `DONE` | `feature/task-2-2-weather-shaders-and-memory` | Merged to `main` (`f39074b`) |
+| `TASK-3.1` | Phase 3 | `glyphon` / `cosmic-text` HiDPI Widget Typography Renderer & Live IPC Layout Hot-Reload | `aerowall-engine` | `DONE` | `feature/task-3-1-glyphon-widget-typography` | Layer 3 widgets, Drop Shadow, `MonitorRect` SafeInsets, live IPC |
 | `TASK-2.1` | Phase 2 | Single-Instance Mutex & Win32 Shell Attachment Strategies | `aerowall-win32` | `TODO` | — | Win10 + Win11 24H2+ (Build 26100+) |
 | `TASK-2.2` | Phase 2 | Multi-Monitor, `TaskbarCreated` & Clean Wallpaper Restore | `aerowall-win32` | `TODO` | — | `< 3 s` reattach |
 | `TASK-2.3` | Phase 2 | Auto-Pause Watchdog & System Tray Controller | `aerowall-win32`, `aerowall-engine` | `TODO` | — | GAP-01, GAP-05, EC-02 |
