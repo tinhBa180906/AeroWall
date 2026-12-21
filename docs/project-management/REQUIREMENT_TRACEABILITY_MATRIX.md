@@ -1,0 +1,26 @@
+# Requirement Traceability Matrix (RTM) — AeroWall
+
+Baseline: `docs/SRS.md` (SRS v1.1).
+
+| Req ID | Description | Use Case (UC) | Target Crate(s) | Planned Test ID(s) |
+| :--- | :--- | :--- | :--- | :--- |
+| `FR-SHELL-01` | `Progman`/`WorkerW` Strategy Pattern (Win10 + Win11 24H2+) | `UC-SHELL-01` | `aerowall-win32` | `UT-WIN32-01`, `IT-SHELL-01` |
+| `FR-SHELL-02` | `TaskbarCreated` auto-reattach (`< 3 s`) | `UC-SHELL-02` | `aerowall-win32`, `aerowall-engine` | `IT-SHELL-02` |
+| `FR-SHELL-03` | Multi-Monitor (`INDEPENDENT`, `CLONE`, `SPAN`) + mixed DPI | `UC-SHELL-03` | `aerowall-win32`, `aerowall-engine` | `IT-SHELL-03` |
+| `FR-SHELL-04` | Restore prior static Windows wallpaper on clean exit | `UC-SHELL-04` | `aerowall-win32` | `IT-SHELL-04` |
+| `FR-WEATHER-01` | Open-Meteo Forecast + Geocoding (400 ms debounce, min 2 chars) | `UC-WEATHER-01` | `aerowall-core`, `aerowall-engine` | `UT-WEATHER-01`, `IT-WEATHER-01` |
+| `FR-WEATHER-02` | Dynamic Sunrise/Sunset sky cycle + Preview Time of Day | `UC-WEATHER-02` | `aerowall-core`, `aerowall-engine`, `aerowall-studio` | `UT-WEATHER-02`, `IT-RENDER-02` |
+| `FR-WEATHER-03` | Manual Weather Override sliders (`< 100 ms` response) | `UC-WEATHER-03` | `aerowall-studio`, `aerowall-engine` | `IT-IPC-02`, `PT-LAT-01` |
+| `FR-WEATHER-04` | Smooth 2–3s weather state interpolation | `UC-WEATHER-04` | `aerowall-engine` | `UT-INTERP-01` |
+| `FR-RENDER-01` | `wgpu` + WGSL FBM clouds + `>= 2,000` instanced particles @ 60 FPS | `UC-RENDER-01` | `aerowall-engine` | `IT-RENDER-01`, `PT-GPU-01` |
+| `FR-RENDER-02` | Art Styles (`MINIMAL_ATMOSPHERE`, `PIXEL_ART`) | `UC-RENDER-02` | `aerowall-engine` | `IT-RENDER-03` |
+| `FR-RENDER-03` | Custom Static Background Layer (`CUSTOM_BG`: `FILL`/`FIT`/`CENTER`) | `UC-RENDER-03` | `aerowall-core`, `aerowall-engine` | `UT-DB-02`, `IT-RENDER-04` |
+| `FR-WIDGET-01` | Clock (12h/24h, optional seconds), Date, Weather summary badge | `UC-WIDGET-01` | `aerowall-core`, `aerowall-engine` | `UT-WIDGET-01`, `IT-WIDGET-01` |
+| `FR-WIDGET-02` | Transparent Edit Overlay (Drag, Snap, Guides, Safe-Area, normalized coords) | `UC-WIDGET-02` | `aerowall-studio`, `aerowall-core` | `UT-WIDGET-02`, `IT-STUDIO-01` |
+| `FR-WIDGET-03` | Deep typography (fonts, 16–240pt, weight, align, HEX, opacity, shadow, anchor) | `UC-WIDGET-03` | `aerowall-core`, `aerowall-engine`, `aerowall-studio` | `UT-DB-03`, `IT-WIDGET-02` |
+| `FR-SYS-01` | Preset CRUD + `.awpreset`/Base64 import/export (`schema_version`) | `UC-SYS-01` | `aerowall-core`, `aerowall-studio` | `UT-PRESET-01`, `UT-PRESET-02` |
+| `FR-SYS-02` | System Tray 1-click controls (Process 1) + HKCU Launch at Startup | `UC-SYS-02` | `aerowall-engine`, `aerowall-win32` | `IT-SYS-01`, `IT-SYS-02` |
+| `FR-SYS-03` | Auto-Pause modes (`FULLSCREEN`, `MAXIMIZED`, `PER_MONITOR`) + Whitelist | `UC-SYS-03` | `aerowall-win32`, `aerowall-core`, `aerowall-engine` | `UT-DB-04`, `IT-PAUSE-01` |
+| `NFR-PERF-01..04` | RAM `< 40 MB` (1080p) / `< 65 MB` (4K), CPU `< 1.5%`, GPU `< 5%`, Paused `0%` GPU | `UC-NFR-01` | `aerowall-engine` | `PT-MEM-01`, `PT-CPU-01`, `PT-GPU-01` |
+| `NFR-SEC-01..04` | Zero UAC, Current-User DACL Pipe, TLS 1.2/1.3 `rustls`, Zero LL Hooks | `UC-NFR-02` | All Crates | `ST-SEC-01`, `ST-SEC-02`, `ST-AUDIT-01` |
+| `EC-01..05` | `Win+D`, Borderless Fullscreen, HDR/Night Light, `WM_TIMECHANGE`, Single-Instance Mutex | `UC-EC-01..05` | `aerowall-win32`, `aerowall-engine` | `IT-EC-01` .. `IT-EC-05` |

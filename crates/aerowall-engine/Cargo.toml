@@ -1,0 +1,15 @@
+[package]
+name = "aerowall-engine"
+description = "24/7 background wallpaper rendering engine, weather sync daemon, and system tray controller for AeroWall"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aerowall-core.workspace = true
+aerowall-win32.workspace = true
+
+[lints]
+workspace = true
