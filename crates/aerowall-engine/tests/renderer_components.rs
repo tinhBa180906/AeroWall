@@ -4,14 +4,22 @@
 use std::error::Error;
 use std::fs;
 
-use aerowall_core::models::{BgFitMode, WeatherOverride};
+use aerowall_core::models::{
+    BgFitMode, TempUnit, TextAlign, TimeFormat, WeatherOverride, WidgetAnchor, WidgetLayout,
+    WidgetType,
+};
 use aerowall_core::weather::ResolvedWeatherParams;
 use aerowall_engine::renderer::background::{load_background_image, map_background_uv};
+use aerowall_engine::renderer::widget_format::{
+    FALLBACK_DATE_FORMAT, WidgetDataContext, format_clock, format_date_safe, format_weather_badge,
+    format_widget_text, parse_hex_rgba,
+};
 use aerowall_engine::renderer::{
     PARTICLE_COUNT, ParticleSeed, SLIDER_TRANSITION_DURATION_SECS,
     WEATHER_TRANSITION_DURATION_SECS, WeatherTransition, WeatherUniforms,
     active_particle_instance_count, generate_particle_seeds,
 };
+use chrono::Local;
 use tempfile::tempdir;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -133,4 +141,70 @@ fn custom_background_loads_valid_png_rejects_corrupt_and_maps_uv_modes() -> Test
     assert!((left_center[0] - 0.0).abs() < 1e-5);
 
     Ok(())
+}
+
+#[test]
+fn widget_format_handles_clock_safe_date_vietnamese_unicode_and_hex_rgba() {
+    let now = Local::now();
+
+    // 1. Clock 12H / 24H with and without seconds
+    let c24 = format_clock(now, TimeFormat::H24, false);
+    let c24s = format_clock(now, TimeFormat::H24, true);
+    let c12 = format_clock(now, TimeFormat::H12, false);
+    let c12s = format_clock(now, TimeFormat::H12, true);
+    assert_eq!(c24.len(), 5);
+    assert_eq!(c24s.len(), 8);
+    assert!(c12.ends_with("AM") || c12.ends_with("PM"));
+    assert!(c12s.ends_with("AM") || c12s.ends_with("PM"));
+
+    // 2. Date formatting: valid pattern works, invalid strftime falls back cleanly (zero panic)
+    let valid_date = format_date_safe(now, "%Y-%m-%d");
+    assert_eq!(valid_date.len(), 10);
+    let fallback_date = format_date_safe(now, "%Q %invalid %99Z");
+    assert_eq!(fallback_date, now.format(FALLBACK_DATE_FORMAT).to_string());
+
+    // 3. Weather badge: C vs F, None temperature, Vietnamese Unicode
+    let vn = format_weather_badge(Some(24.4), TempUnit::C, "Mưa nhẹ", Some("Hà Nội"));
+    assert_eq!(vn, "Hà Nội · 24°C · Mưa nhẹ");
+
+    let f_str = format_weather_badge(Some(0.0), TempUnit::F, "Clear Sky", None);
+    assert_eq!(f_str, "32°F · Clear Sky");
+
+    let missing_temp = format_weather_badge(None, TempUnit::C, "Atmosphere", None);
+    assert_eq!(missing_temp, "--°C · Atmosphere");
+
+    // 4. Full format_widget_text dispatch
+    let ctx = WidgetDataContext {
+        now_local: now,
+        temp_c: Some(24.0),
+        condition_label: "Mưa nhẹ".to_owned(),
+        city_name: Some("Hà Nội".to_owned()),
+    };
+    let widget = WidgetLayout {
+        widget_id: "w-weather".to_owned(),
+        preset_id: "p1".to_owned(),
+        widget_type: WidgetType::WeatherBadge,
+        enabled: true,
+        pos_x_pct: 0.9,
+        pos_y_pct: 0.1,
+        anchor: WidgetAnchor::TopRight,
+        font_family: "Segoe UI".to_owned(),
+        font_size: 24,
+        font_weight: 500,
+        text_align: TextAlign::Right,
+        color_hex: "#FFFFFF".to_owned(),
+        opacity: 0.9,
+        shadow_enabled: true,
+        shadow_color: "#000000".to_owned(),
+        time_format: TimeFormat::H24,
+        show_seconds: false,
+        date_format: "%A, %B %d".to_owned(),
+        temp_unit: TempUnit::C,
+    };
+    assert_eq!(format_widget_text(&widget, &ctx), "Hà Nội · 24°C · Mưa nhẹ");
+
+    // 5. parse_hex_rgba bounds & fallback
+    assert_eq!(parse_hex_rgba("#FF8000", 1.0), [255, 128, 0, 255]);
+    assert_eq!(parse_hex_rgba("#000000", 0.5), [0, 0, 0, 128]);
+    assert_eq!(parse_hex_rgba("bad-hex", 0.5), [255, 255, 255, 128]);
 }
