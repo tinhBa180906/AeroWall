@@ -12,6 +12,7 @@ pub mod ipc;
 pub mod layout;
 pub mod models;
 pub mod preset_codec;
+pub mod weather;
 
 /// Semantic version of the `aerowall-core` crate.
 pub const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
