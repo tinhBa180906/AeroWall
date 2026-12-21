@@ -101,71 +101,88 @@ AeroWall is a real-time weather and customizable desktop wallpaper engine built 
 
 ---
 
-## 5. Data Model Specification (ERD v1.3)
+## 5. Data Model Specification (ERD v1.3 — 7 Tables)
 
-SQLite database stored in `%LOCALAPPDATA%\AeroWall\aerowall.db` with `PRAGMA journal_mode = WAL;` and `PRAGMA foreign_keys = ON;`.
+SQLite database stored in `%LOCALAPPDATA%\AeroWall\aerowall.db` with `PRAGMA journal_mode = WAL;`, `PRAGMA foreign_keys = ON;`, `PRAGMA synchronous = NORMAL;`, and `PRAGMA busy_timeout = 5000;`.
 
 ### 5.1 `LOCATION_CACHE`
-- `location_id` (INTEGER PK)
-- `name` (TEXT NOT NULL)
-- `country` (TEXT)
-- `latitude` (REAL NOT NULL)
-- `longitude` (REAL NOT NULL)
-- `timezone` (TEXT NOT NULL)
-- `last_weather_json` (TEXT)
-- `updated_at` (TEXT NOT NULL, ISO-8601 UTC)
+- `location_id` (INTEGER PK AUTOINCREMENT)
+- `city_name` (TEXT NOT NULL)
+- `latitude` (REAL NOT NULL, `-90.0..=90.0`)
+- `longitude` (REAL NOT NULL, `-180.0..=180.0`)
+- `wmo_code` (INTEGER NOT NULL, `0..=99`)
+- `temp_c` (REAL NOT NULL)
+- `wind_kph` (REAL NOT NULL, `>= 0.0`)
+- `sunrise` (TEXT NOT NULL)
+- `sunset` (TEXT NOT NULL)
+- `fetched_at` (TEXT NOT NULL, ISO-8601 UTC; 6-hour offline cache freshness window per `UC-01 E1`)
 
 ### 5.2 `PRESETS` (includes GAP-03)
-- `preset_id` (TEXT PK, UUID)
+- `preset_id` (TEXT PK, UUID v4)
 - `name` (TEXT NOT NULL)
-- `art_style` (TEXT NOT NULL: `MINIMAL_ATMOSPHERE` | `PIXEL_ART`)
-- `weather_mode` (TEXT NOT NULL: `LIVE` | `MANUAL`)
-- `manual_clouds` (REAL, `0.0..=1.0`)
-- `manual_rain` (REAL, `0.0..=1.0`)
-- `manual_snow` (REAL, `0.0..=1.0`)
-- `manual_wind_speed` (REAL)
-- `manual_wind_angle` (REAL)
-- `manual_fog` (REAL, `0.0..=1.0`)
+- `art_style` (TEXT NOT NULL: `MINIMAL_ATMOSPHERE` | `PIXEL_ART` | `CUSTOM_BG`)
+- `weather_mode` (TEXT NOT NULL: `REALTIME` | `OVERRIDE`)
 - `bg_image_path` (TEXT NULLABLE) — **GAP-03**
 - `bg_fit_mode` (TEXT NOT NULL DEFAULT `'FILL'`: `FILL` | `FIT` | `CENTER`) — **GAP-03**
+- `is_default` (INTEGER NOT NULL DEFAULT 0 CHECK (`0` or `1`))
 - `created_at` (TEXT NOT NULL)
 - `updated_at` (TEXT NOT NULL)
 
-### 5.3 `WIDGET_LAYOUTS` (includes GAP-02)
-- `widget_id` (TEXT PK, UUID)
+### 5.3 `WEATHER_OVERRIDES` (1:1 with `PRESETS`)
+- `preset_id` (TEXT PK, FK -> `PRESETS.preset_id` ON DELETE CASCADE)
+- `cloud_density` (REAL NOT NULL, `0.0..=1.0`)
+- `rain_intensity` (REAL NOT NULL, `0.0..=1.0`)
+- `snow_intensity` (REAL NOT NULL, `0.0..=1.0`)
+- `wind_speed` (REAL NOT NULL, `0.0..=1.0`)
+- `wind_angle` (INTEGER NOT NULL, `-45..=45`)
+- `fog_level` (REAL NOT NULL, `0.0..=1.0`)
+- `sky_tint` (TEXT NOT NULL, `#RRGGBB`)
+
+### 5.4 `MONITOR_PROFILES`
+- `monitor_id` (TEXT PK)
+- `device_name` (TEXT NOT NULL)
+- `resolution` (TEXT NOT NULL)
+- `dpi_scale` (REAL NOT NULL, `> 0.0`)
+- `active_preset_id` (TEXT NULLABLE, FK -> `PRESETS.preset_id` ON DELETE SET NULL)
+
+### 5.5 `WIDGET_LAYOUTS` (includes GAP-02)
+- `widget_id` (TEXT PK, UUID v4)
 - `preset_id` (TEXT NOT NULL, FK -> `PRESETS.preset_id` ON DELETE CASCADE)
-- `widget_type` (TEXT NOT NULL: `CLOCK` | `DATE` | `WEATHER`)
+- `widget_type` (TEXT NOT NULL: `CLOCK` | `DATE` | `WEATHER_BADGE`)
 - `enabled` (INTEGER NOT NULL DEFAULT 1)
 - `pos_x_pct` (REAL NOT NULL, `0.0..=1.0`)
 - `pos_y_pct` (REAL NOT NULL, `0.0..=1.0`)
-- `anchor` (TEXT NOT NULL DEFAULT `'TOP_LEFT'`) — **GAP-02**
+- `anchor` (TEXT NOT NULL DEFAULT `'TOP_LEFT'`: `TOP_LEFT` | `TOP_CENTER` | `TOP_RIGHT` | `CENTER_LEFT` | `CENTER` | `CENTER_RIGHT` | `BOTTOM_LEFT` | `BOTTOM_CENTER` | `BOTTOM_RIGHT`) — **GAP-02**
 - `font_family` (TEXT NOT NULL)
-- `font_size_pt` (REAL NOT NULL, `16.0..=240.0`)
-- `font_weight` (INTEGER NOT NULL DEFAULT 400) — **GAP-02**
+- `font_size` (INTEGER NOT NULL, `16..=240`)
+- `font_weight` (INTEGER NOT NULL DEFAULT 400, `100..=900`) — **GAP-02**
 - `text_align` (TEXT NOT NULL DEFAULT `'LEFT'`: `LEFT` | `CENTER` | `RIGHT`) — **GAP-02**
-- `color_hex` (TEXT NOT NULL)
+- `color_hex` (TEXT NOT NULL, `#RRGGBB`)
 - `opacity` (REAL NOT NULL, `0.1..=1.0`)
 - `shadow_enabled` (INTEGER NOT NULL DEFAULT 1) — **GAP-02**
-- `shadow_color` (TEXT NOT NULL DEFAULT `'#00000080'`) — **GAP-02**
+- `shadow_color` (TEXT NOT NULL DEFAULT `'#000000'`, `#RRGGBB`) — **GAP-02**
+- `time_format` (TEXT NOT NULL DEFAULT `'24H'`: `12H` | `24H`)
 - `show_seconds` (INTEGER NOT NULL DEFAULT 0) — **GAP-02**
 - `date_format` (TEXT NOT NULL DEFAULT `'%A, %B %d'`) — **GAP-02**
 - `temp_unit` (TEXT NOT NULL DEFAULT `'C'`: `C` | `F`) — **GAP-02**
 
-### 5.4 `USER_SETTINGS` (includes GAP-04 & GAP-05)
-- `id` (INTEGER PK CHECK (`id = 1`), singleton row)
-- `active_preset_id` (TEXT, FK -> `PRESETS.preset_id`)
-- `active_location_id` (INTEGER, FK -> `LOCATION_CACHE.location_id`) — **GAP-04**
-- `weather_sync_interval_min` (INTEGER NOT NULL DEFAULT 15 CHECK (`5..=60`)) — **GAP-04**
-- `multi_monitor_mode` (TEXT NOT NULL DEFAULT `'INDEPENDENT'`: `INDEPENDENT` | `CLONE` | `SPAN`) — **GAP-05**
+### 5.6 `USER_SETTINGS` (includes GAP-04 & GAP-05)
+- `setting_id` (INTEGER PK CHECK (`setting_id = 1`), singleton row)
+- `theme_mode` (TEXT NOT NULL DEFAULT `'SYSTEM'`: `SYSTEM` | `DARK` | `LIGHT`)
+- `auto_start` (INTEGER NOT NULL DEFAULT 0)
+- `fps_limit` (INTEGER NOT NULL DEFAULT 60 CHECK (`15..=144`))
+- `auto_pause_fullscreen` (INTEGER NOT NULL DEFAULT 1)
 - `autopause_mode` (TEXT NOT NULL DEFAULT `'FULLSCREEN'`: `FULLSCREEN` | `MAXIMIZED` | `PER_MONITOR`) — **GAP-05**
-- `pause_on_battery` (INTEGER NOT NULL DEFAULT 1)
-- `launch_at_startup` (INTEGER NOT NULL DEFAULT 0)
-- `target_fps` (INTEGER NOT NULL DEFAULT 60)
+- `battery_eco_mode` (INTEGER NOT NULL DEFAULT 1)
+- `multi_monitor_mode` (TEXT NOT NULL DEFAULT `'INDEPENDENT'`: `INDEPENDENT` | `CLONE` | `SPAN`) — **GAP-05**
+- `weather_sync_interval_min` (INTEGER NOT NULL DEFAULT 15 CHECK (`5..=60`)) — **GAP-04**
+- `active_preset_id` (TEXT NULLABLE, FK -> `PRESETS.preset_id` ON DELETE SET NULL)
+- `active_location_id` (INTEGER NULLABLE, FK -> `LOCATION_CACHE.location_id` ON DELETE SET NULL) — **GAP-04**
 
-### 5.5 `AUTOPAUSE_WHITELIST` (GAP-05)
-- `whitelist_id` (INTEGER PK)
+### 5.7 `AUTOPAUSE_WHITELIST` (GAP-05)
+- `whitelist_id` (INTEGER PK AUTOINCREMENT)
 - `process_name` (TEXT NOT NULL UNIQUE)
-- `match_rule` (TEXT NOT NULL DEFAULT `'EXACT'`: `EXACT` | `CONTAINS`)
+- `match_rule` (TEXT NOT NULL DEFAULT `'EXACT'`: `EXACT` | `PREFIX` | `CONTAINS`)
 - `created_at` (TEXT NOT NULL)
 
 ---

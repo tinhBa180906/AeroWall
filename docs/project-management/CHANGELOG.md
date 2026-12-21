@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added — Phase 1 (`TASK-1.1`)
+- Implemented `aerowall-core::error` (`CoreError` via `thiserror`) with zero `.unwrap()` / `.expect()` in production paths.
+- Implemented `aerowall-core::models` covering all 7 ERD v1.3 entities (`UserSettings`, `Preset`, `WeatherOverride`, `MonitorProfile`, `WidgetLayout`, `LocationCache` with `is_fresh`, `AutoPauseWhitelistEntry`) and strict `validate()` invariants.
+- Implemented `aerowall-core::db` embedded SQLite (`rusqlite` bundled) WAL storage with foreign keys, idempotent `v1` schema migrations, deterministic `"Minimal Sky"` bootstrap seed, and transactional parameterized CRUD repository.
+- Implemented `aerowall-core::preset_codec` (`.awpreset` JSON, TOML, and `AWP1:` Base64 share strings with `schema_version` checks, backward-compatible defaults, and `write_atomic`).
+- Implemented `aerowall-core::layout` shared DPI-safe normalized coordinate math, anchor conversions, Safe-Area clamping, Snap-to-Grid, and center guide detection.
+- Reconciled `docs/SRS.md` Section 5 and `ADR-004` to the approved 7-table ERD v1.3 specification.
+
 ### Added — Phase 0 (`TASK-0.1`)
 - Configured tailored `.gitignore` for Rust, Windows, SQLite WAL, logs, and local-first secrets (keeping `Cargo.lock` tracked).
 - Configured `rustfmt.toml` for Rust Edition 2024.

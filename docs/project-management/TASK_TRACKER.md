@@ -2,11 +2,9 @@
 
 | Task ID | Phase | Title | Target Crate(s) / Area | Status | Branch | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-0.1` | Phase 0 | Environment Inspection, Foundation Scaffold, Skills Audit & Governance | Workspace, `docs/`, `.agents/` | `IN_PROGRESS` | `chore/phase-0-foundation` | Rust Edition 2024 (`rustc 1.100.1`), 4-crate skeleton |
-| `TASK-1.1` | Phase 1 | Core Domain Models & Error Types | `aerowall-core` | `TODO` | — | Depends on `TASK-0.1` |
-| `TASK-1.2` | Phase 1 | SQLite ERD v1.3 Schema & WAL Migrations | `aerowall-core` | `TODO` | — | Includes GAP-02..05 columns/tables |
-| `TASK-1.3` | Phase 1 | `.awpreset` Serialization & Validation | `aerowall-core` | `TODO` | — | Atomic write + `schema_version` |
-| `TASK-1.4` | Phase 1 | Shared IPC Contract & Named Pipe Current-User DACL | `aerowall-core`, `aerowall-win32` | `TODO` | — | GAP-06 (`\\.\pipe\aerowall_ipc_v1`) |
+| `TASK-0.1` | Phase 0 | Environment Inspection, Foundation Scaffold, Skills Audit & Governance | Workspace, `docs/`, `.agents/` | `DONE` | `chore/phase-0-foundation` | Merged to `main` (`ad4e7b4`) |
+| `TASK-1.1` | Phase 1 | Core Domain Models, SQLite ERD v1.3 WAL Repository, `.awpreset` Codec & Layout Math | `aerowall-core` | `DONE` | `feature/task-1-1-core-data-schema` | 7-table ERD v1.3, WAL, JSON/TOML/Base64 codec, DPI math |
+| `TASK-1.2` | Phase 1 | Shared IPC Contract & Named Pipe Current-User DACL | `aerowall-core`, `aerowall-win32` | `TODO` | — | GAP-06 (`\\.\pipe\aerowall_ipc_v1`) |
 | `TASK-2.1` | Phase 2 | Single-Instance Mutex & Win32 Shell Attachment Strategies | `aerowall-win32` | `TODO` | — | Win10 + Win11 24H2+ (Build 26100+) |
 | `TASK-2.2` | Phase 2 | Multi-Monitor, `TaskbarCreated` & Clean Wallpaper Restore | `aerowall-win32` | `TODO` | — | `< 3 s` reattach |
 | `TASK-2.3` | Phase 2 | Auto-Pause Watchdog & System Tray Controller | `aerowall-win32`, `aerowall-engine` | `TODO` | — | GAP-01, GAP-05, EC-02 |

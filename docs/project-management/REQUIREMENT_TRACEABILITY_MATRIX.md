@@ -14,13 +14,13 @@ Baseline: `docs/SRS.md` (SRS v1.1).
 | `FR-WEATHER-04` | Smooth 2–3s weather state interpolation | `UC-WEATHER-04` | `aerowall-engine` | `UT-INTERP-01` |
 | `FR-RENDER-01` | `wgpu` + WGSL FBM clouds + `>= 2,000` instanced particles @ 60 FPS | `UC-RENDER-01` | `aerowall-engine` | `IT-RENDER-01`, `PT-GPU-01` |
 | `FR-RENDER-02` | Art Styles (`MINIMAL_ATMOSPHERE`, `PIXEL_ART`) | `UC-RENDER-02` | `aerowall-engine` | `IT-RENDER-03` |
-| `FR-RENDER-03` | Custom Static Background Layer (`CUSTOM_BG`: `FILL`/`FIT`/`CENTER`) | `UC-RENDER-03` | `aerowall-core`, `aerowall-engine` | `UT-DB-02`, `IT-RENDER-04` |
-| `FR-WIDGET-01` | Clock (12h/24h, optional seconds), Date, Weather summary badge | `UC-WIDGET-01` | `aerowall-core`, `aerowall-engine` | `UT-WIDGET-01`, `IT-WIDGET-01` |
-| `FR-WIDGET-02` | Transparent Edit Overlay (Drag, Snap, Guides, Safe-Area, normalized coords) | `UC-WIDGET-02` | `aerowall-studio`, `aerowall-core` | `UT-WIDGET-02`, `IT-STUDIO-01` |
-| `FR-WIDGET-03` | Deep typography (fonts, 16–240pt, weight, align, HEX, opacity, shadow, anchor) | `UC-WIDGET-03` | `aerowall-core`, `aerowall-engine`, `aerowall-studio` | `UT-DB-03`, `IT-WIDGET-02` |
-| `FR-SYS-01` | Preset CRUD + `.awpreset`/Base64 import/export (`schema_version`) | `UC-SYS-01` | `aerowall-core`, `aerowall-studio` | `UT-PRESET-01`, `UT-PRESET-02` |
+| `FR-RENDER-03` | Custom Static Background Layer (`CUSTOM_BG`: `FILL`/`FIT`/`CENTER`) | `UC-RENDER-03` | `aerowall-core`, `aerowall-engine` | `storage_and_codec::full_repository_crud_and_cascade_delete_invariants` (Implemented), `IT-RENDER-04` |
+| `FR-WIDGET-01` | Clock (12h/24h, optional seconds), Date, Weather summary badge | `UC-WIDGET-01` | `aerowall-core`, `aerowall-engine` | `validation_and_layout::rejects_invalid_widget_typography_and_opacity` (Implemented), `IT-WIDGET-01` |
+| `FR-WIDGET-02` | Transparent Edit Overlay (Drag, Snap, Guides, Safe-Area, normalized coords) | `UC-WIDGET-02` | `aerowall-studio`, `aerowall-core` | `validation_and_layout::layout_round_trip_across_resolutions_dpi_and_anchors`, `clamp_to_safe_area_*`, `snap_to_grid_*` (Implemented), `IT-STUDIO-01` |
+| `FR-WIDGET-03` | Deep typography (fonts, 16–240pt, weight, align, HEX, opacity, shadow, anchor) | `UC-WIDGET-03` | `aerowall-core`, `aerowall-engine`, `aerowall-studio` | `storage_and_codec::full_repository_crud_and_cascade_delete_invariants` (Implemented), `IT-WIDGET-02` |
+| `FR-SYS-01` | Preset CRUD + `.awpreset`/Base64 import/export (`schema_version`) | `UC-SYS-01` | `aerowall-core`, `aerowall-studio` | `storage_and_codec::preset_codec_round_trip_defaults_and_error_handling`, `write_atomic_*` (Implemented) |
 | `FR-SYS-02` | System Tray 1-click controls (Process 1) + HKCU Launch at Startup | `UC-SYS-02` | `aerowall-engine`, `aerowall-win32` | `IT-SYS-01`, `IT-SYS-02` |
-| `FR-SYS-03` | Auto-Pause modes (`FULLSCREEN`, `MAXIMIZED`, `PER_MONITOR`) + Whitelist | `UC-SYS-03` | `aerowall-win32`, `aerowall-core`, `aerowall-engine` | `UT-DB-04`, `IT-PAUSE-01` |
+| `FR-SYS-03` | Auto-Pause modes (`FULLSCREEN`, `MAXIMIZED`, `PER_MONITOR`) + Whitelist | `UC-SYS-03` | `aerowall-win32`, `aerowall-core`, `aerowall-engine` | `storage_and_codec::full_repository_crud_and_cascade_delete_invariants` (Implemented), `IT-PAUSE-01` |
 | `NFR-PERF-01..04` | RAM `< 40 MB` (1080p) / `< 65 MB` (4K), CPU `< 1.5%`, GPU `< 5%`, Paused `0%` GPU | `UC-NFR-01` | `aerowall-engine` | `PT-MEM-01`, `PT-CPU-01`, `PT-GPU-01` |
 | `NFR-SEC-01..04` | Zero UAC, Current-User DACL Pipe, TLS 1.2/1.3 `rustls`, Zero LL Hooks | `UC-NFR-02` | All Crates | `ST-SEC-01`, `ST-SEC-02`, `ST-AUDIT-01` |
 | `EC-01..05` | `Win+D`, Borderless Fullscreen, HDR/Night Light, `WM_TIMECHANGE`, Single-Instance Mutex | `UC-EC-01..05` | `aerowall-win32`, `aerowall-engine` | `IT-EC-01` .. `IT-EC-05` |

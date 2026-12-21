@@ -1,10 +1,16 @@
 //! Core shared library for `AeroWall`.
 //!
-//! Phase 0 foundation stub — contains no business logic yet.
-//! Future phases will host domain models, IPC contracts (`ipc`),
-//! SQLite persistence, Open-Meteo weather client, and preset serialization.
+//! Owns validated ERD v1.3 domain models, embedded SQLite WAL persistence,
+//! `.awpreset` JSON/TOML/Base64 codec with atomic writes, and shared
+//! resolution-independent widget coordinate/DPI math.
 
 #![forbid(unsafe_code)]
+
+pub mod db;
+pub mod error;
+pub mod layout;
+pub mod models;
+pub mod preset_codec;
 
 /// Semantic version of the `aerowall-core` crate.
 pub const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -23,7 +23,7 @@
 ## ADR-004: Embedded SQLite (WAL Mode) & ERD v1.3 Schema (GAP-02..05)
 - **Status:** Accepted
 - **Context:** AeroWall is 100% local-first and requires concurrent reads/writes between `aerowall-engine` and `aerowall-studio` for presets, widget typography, weather location caches, and Auto-Pause whitelists.
-- **Decision:** Use embedded SQLite (`rusqlite` bundled) in WAL mode with `PRAGMA foreign_keys = ON`. Adopt ERD v1.3 incorporating GAP-02 (widget typography/anchor/units), GAP-03 (`bg_image_path`/`bg_fit_mode`), GAP-04 (`active_location_id`/`weather_sync_interval_min`), and GAP-05 (`AUTOPAUSE_WHITELIST`, `multi_monitor_mode`, `autopause_mode`). Use atomic temp-file-and-rename writes for `.awpreset` export.
+- **Decision:** Use embedded SQLite (`rusqlite` bundled) in WAL mode with `PRAGMA foreign_keys = ON`, `PRAGMA synchronous = NORMAL`, and `PRAGMA busy_timeout = 5000`. Adopt the **7-table ERD v1.3** (`user_settings`, `presets`, `weather_overrides`, `monitor_profiles`, `widget_layouts`, `location_cache`, `autopause_whitelist`) incorporating GAP-02 (widget typography/anchor/units), GAP-03 (`bg_image_path`/`bg_fit_mode`), GAP-04 (`active_location_id`/`weather_sync_interval_min`), and GAP-05 (`autopause_whitelist`, `multi_monitor_mode`, `autopause_mode`). Reconciled in `TASK-1.1` (Option A) to eliminate schema drift with `docs/SRS.md`. Use atomic temp-file-and-rename writes (`sync_all` + rename) for `.awpreset` export.
 - **Consequences:** Crash-safe local persistence with zero external database dependencies and clean concurrent reader/writer semantics.
 
 ## ADR-005: Pure Rust `wgpu` + WGSL Rendering & Rust Edition 2024 (GAP-07)
