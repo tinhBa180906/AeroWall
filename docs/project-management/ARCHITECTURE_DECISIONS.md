@@ -81,3 +81,13 @@
   - Apply `WeatherTransition` cubic smoothstep over `2.5s` for real-time/preset updates and `0.08s` (`80 ms`) for live sliders with `dt` clamped to `0.25s`.
   - Configure `MemoryHints::MemoryUsage` and `desired_maximum_frame_latency = 1`, instrumented with `PROCESS_MEMORY_COUNTERS_EX` (`WorkingSetSize` + `PrivateUsage`).
 - **Consequences:** Smooth 60 FPS weather effects with zero CPU particle overhead, safe fallback for missing/corrupt `CUSTOM_BG` files, and clear visibility into DX12 private vs working-set memory (`TD-01`).
+
+## ADR-011: Single-Pass `glyphon` / `cosmic-text` Layer 3 Typography & Shared Layout Math (`TASK-3.1`)
+- **Status:** Accepted
+- **Context:** Desktop Clock, Date, and Weather widgets (`FR-WIDGET-01..03`, `GAP-02`) must render crisply at native Windows HiDPI scales (`1.5x`+), support full Unicode (e.g. Vietnamese city/weather labels) and Drop Shadows, hot-reload live via Named Pipe IPC (`< 50 ms`), and match Phase 4's Transparent Edit Overlay with zero DPI drift (`TR-03`).
+- **Decision:**
+  - Integrate `glyphon 0.8` (re-exporting `cosmic-text 0.12`, matching `wgpu 24`) as **Layer 3** inside `SkyRenderer`'s existing single `wgpu::RenderPass` (zero extra offscreen textures).
+  - Position every widget strictly via `aerowall_core::layout::{normalized_to_physical, clamp_to_safe_area}` against the active monitor's `MonitorRect` (including real `dpi_scale` and taskbar `SafeInsets`).
+  - Cache shaped `glyphon::Buffer` instances keyed by formatted text + typography signature + `dpi_scale` (zero re-shaping on unchanged frames) and periodically call `TextAtlas::trim()` (`NFR-REL-01`).
+  - Format custom `date_format` strings via `std::fmt::Write` with fallback to `"%A, %d %B %Y"` so invalid strftime specifiers never panic.
+- **Consequences:** Crisp HiDPI typography with Drop Shadows, ~`+8.8–11.9 MB` release `PrivateUsage` delta for full Windows system font discovery + glyph atlas, and guaranteed coordinate parity with Studio's Edit Overlay.

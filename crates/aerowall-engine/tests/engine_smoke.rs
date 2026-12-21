@@ -11,7 +11,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use aerowall_core::ipc::{EngineRuntimeState, IPC_PROTOCOL_VERSION, IpcRequest, IpcResponse};
-use aerowall_core::models::WeatherOverride;
+use aerowall_core::models::{
+    TempUnit, TextAlign, TimeFormat, WeatherOverride, WidgetAnchor, WidgetLayout, WidgetType,
+};
 use aerowall_win32::ipc::NamedPipeClient;
 use tempfile::tempdir;
 use uuid::Uuid;
@@ -19,6 +21,7 @@ use uuid::Uuid;
 type TestResult = Result<(), Box<dyn Error>>;
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn live_engine_attaches_serves_ipc_and_shuts_down_cleanly() -> TestResult {
     let dir = tempdir()?;
     let db_path = dir.path().join("smoke.db");
@@ -105,6 +108,38 @@ fn live_engine_attaches_serves_ipc_and_shuts_down_cleanly() -> TestResult {
         timeout,
     )?;
     assert_eq!(weather_ack, IpcResponse::Ack);
+
+    // 3b. Unpause & apply live widget layout hot-reload (CLOCK with Drop Shadow) -> Ack
+    let resume_ack = NamedPipeClient::send(&pipe_name, IpcRequest::SetPaused(false), timeout)?;
+    assert_eq!(resume_ack, IpcResponse::Ack);
+
+    let widget_ack = NamedPipeClient::send(
+        &pipe_name,
+        IpcRequest::ApplyLiveWidgetLayout(WidgetLayout {
+            widget_id: "00000000-0000-4000-8000-000000000011".to_owned(),
+            preset_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+            widget_type: WidgetType::Clock,
+            enabled: true,
+            pos_x_pct: 0.5,
+            pos_y_pct: 0.25,
+            anchor: WidgetAnchor::Center,
+            font_family: "Segoe UI".to_owned(),
+            font_size: 88,
+            font_weight: 600,
+            text_align: TextAlign::Center,
+            color_hex: "#FFFFFF".to_owned(),
+            opacity: 0.95,
+            shadow_enabled: true,
+            shadow_color: "#000000".to_owned(),
+            time_format: TimeFormat::H12,
+            show_seconds: true,
+            date_format: "%A, %B %d".to_owned(),
+            temp_unit: TempUnit::C,
+        }),
+        timeout,
+    )?;
+    assert_eq!(widget_ack, IpcResponse::Ack);
+    thread::sleep(Duration::from_millis(80));
 
     // 4. Clean Shutdown via IPC
     let shutdown_ack = NamedPipeClient::send(&pipe_name, IpcRequest::Shutdown, timeout)?;

@@ -32,8 +32,10 @@ pub struct EngineState {
     pub live_weather_reading: Option<LiveWeatherReading>,
     /// Cached SQLite `LocationCache` row for offline fallback and sunrise/sunset times.
     pub cached_location: Option<LocationCache>,
-    /// Cached live widget layout updates received via IPC (rendered in Phase 3).
+    /// Cached live widget layout updates received via IPC (rendered in Layer 3).
     pub live_widgets: Vec<WidgetLayout>,
+    /// Monotonic revision incremented on any widget layout hot-reload.
+    pub widget_revision: u64,
     /// Whether explicitly paused by user (`SetPaused(true)`).
     pub paused_by_user: bool,
     /// Whether automatically paused by fullscreen/maximized watchdog.
@@ -72,6 +74,7 @@ impl EngineState {
             live_weather_reading: None,
             cached_location,
             live_widgets,
+            widget_revision: 1,
             paused_by_user: false,
             paused_by_fullscreen: false,
             on_battery: false,
@@ -278,17 +281,44 @@ impl EngineState {
         (None, None)
     }
 
-    /// Updates or inserts a live widget layout in memory.
+    /// Updates or inserts a live widget layout in memory (matching by `widget_id` or `widget_type`)
+    /// and bumps `widget_revision` for immediate hot-reload.
     pub fn apply_live_widget(&mut self, widget: WidgetLayout) {
         if let Some(existing) = self
             .live_widgets
             .iter_mut()
-            .find(|w| w.widget_id == widget.widget_id)
+            .find(|w| w.widget_id == widget.widget_id || w.widget_type == widget.widget_type)
         {
             *existing = widget;
         } else {
             self.live_widgets.push(widget);
         }
+        self.widget_revision = self.widget_revision.wrapping_add(1);
+    }
+
+    /// Returns active widgets sorted deterministically by `widget_type` and `widget_id`.
+    #[must_use]
+    pub fn active_widgets(&self) -> Vec<WidgetLayout> {
+        let mut widgets = self.live_widgets.clone();
+        widgets.sort_by(|a, b| {
+            a.widget_type
+                .as_str()
+                .cmp(b.widget_type.as_str())
+                .then_with(|| a.widget_id.cmp(&b.widget_id))
+        });
+        widgets
+    }
+
+    /// Returns latest temperature (°C) and active city name from live reading or SQLite cache.
+    #[must_use]
+    pub fn active_temperature_and_city(&self) -> (Option<f32>, Option<String>) {
+        let temp_c = self
+            .live_weather_reading
+            .as_ref()
+            .map(|r| r.temp_c)
+            .or_else(|| self.cached_location.as_ref().map(|c| c.temp_c));
+        let city = self.cached_location.as_ref().map(|c| c.city_name.clone());
+        (temp_c, city)
     }
 
     /// Updates user pause state and transitions `runtime_state` accordingly.

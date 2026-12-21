@@ -4,7 +4,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use aerowall_core::models::{ArtStyle, BgFitMode};
+use aerowall_core::layout::MonitorRect;
+use aerowall_core::models::{ArtStyle, BgFitMode, WidgetLayout};
 use aerowall_core::weather::compute_solar_day_progress;
 use anyhow::{Context, bail};
 use bytemuck::{Pod, Zeroable};
@@ -14,6 +15,8 @@ use winit::window::Window;
 
 use crate::renderer::background::load_background_image;
 use crate::renderer::transition::InterpolatedWeather;
+use crate::renderer::widget_format::WidgetDataContext;
+use crate::renderer::widgets::WidgetRenderer;
 
 /// Embedded WGSL source for Pass 1 (sky + FBM clouds + fog + storm + art styles + `CUSTOM_BG`).
 pub const ATMOSPHERE_WGSL_SOURCE: &str = include_str!("shaders/atmosphere.wgsl");
@@ -234,6 +237,7 @@ pub struct SkyRenderer {
     atmosphere_bind_group: wgpu::BindGroup,
     particle_bind_group: wgpu::BindGroup,
     bg_sampler: wgpu::Sampler,
+    widgets: WidgetRenderer,
     loaded_bg_path: Option<String>,
     bg_dimensions: (u32, u32),
     has_custom_bg: bool,
@@ -490,6 +494,8 @@ impl SkyRenderer {
             cache: None,
         });
 
+        let widgets = WidgetRenderer::new(&device, &queue, format, width, height);
+
         Ok(Self {
             surface,
             device,
@@ -504,6 +510,7 @@ impl SkyRenderer {
             atmosphere_bind_group,
             particle_bind_group,
             bg_sampler,
+            widgets,
             loaded_bg_path: None,
             bg_dimensions: (1, 1),
             has_custom_bg: false,
@@ -604,6 +611,7 @@ impl SkyRenderer {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
+            self.widgets.resize(&self.queue, width, height);
         }
     }
 
@@ -612,14 +620,23 @@ impl SkyRenderer {
         self.surface.configure(&self.device, &self.config);
     }
 
-    /// Uploads `uniforms` and renders both atmosphere (Pass 1) and GPU-instanced
-    /// precipitation particles (Pass 2, skipped when clear) in a single render pass.
+    /// Uploads `uniforms`, prepares `glyphon` widgets, and renders Pass 1 (atmosphere),
+    /// Pass 2 (GPU-instanced particles), and Layer 3 (`HiDPI` widget typography) in a single pass.
     ///
     /// # Errors
     /// Propagates [`wgpu::SurfaceError`] so the event loop can recover cleanly.
-    pub fn render(&self, uniforms: &WeatherUniforms) -> Result<(), wgpu::SurfaceError> {
+    pub fn render(
+        &mut self,
+        uniforms: &WeatherUniforms,
+        widgets: &[WidgetLayout],
+        widget_ctx: &WidgetDataContext,
+        monitor_rect: &MonitorRect,
+    ) -> Result<(), wgpu::SurfaceError> {
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(uniforms));
+
+        self.widgets
+            .prepare(&self.device, &self.queue, widgets, widget_ctx, monitor_rect);
 
         let output = self.surface.get_current_texture()?;
         let view = output
@@ -663,6 +680,9 @@ impl SkyRenderer {
                 pass.set_vertex_buffer(0, self.particle_buffer.slice(..));
                 pass.draw(0..6, 0..active_particles);
             }
+
+            // Layer 3: HiDPI glyphon/cosmic-text desktop widgets + Drop Shadow
+            self.widgets.render(&mut pass);
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
