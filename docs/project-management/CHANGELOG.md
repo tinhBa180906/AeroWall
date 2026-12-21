@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added — Phase 1 Milestone (`TASK-1.4`)
+- Added `aerowall-win32::display::enable_per_monitor_dpi_awareness` (Per-Monitor V2 DPI) and `aerowall-win32::memory::query_current_process_working_set_bytes`.
+- Implemented `aerowall-engine` Phase 1 Milestone PoC runtime: CLI config, rolling `tracing` logs, Single-Instance Mutex enforcement (`EC-05`), SQLite WAL state loading, hidden-until-attached `winit` desktop window with 24H2+ attachment & shell recovery, `wgpu` (`DX12 -> Vulkan -> GL`, `LowPower`, `sRGB`, `Fifo`) atmospheric sky gradient WGSL shader, frame pacing (`WaitUntil` / `Wait` on pause), and background Named Pipe IPC bridge.
+- Added `ADR-008`, unit tests for CLI/uniforms/WGSL shader, and guarded live desktop end-to-end IPC smoke test.
+
 ### Added — Phase 1 (`TASK-1.3`)
 - Implemented `aerowall-win32::os_version` (`WindowsVersion`, `query_windows_version` via `ntdll!RtlGetVersion`, `is_24h2_or_newer`).
 - Implemented `aerowall-win32::single_instance` (`SingleInstanceGuard`, `Global\AeroWall_SingleInstance_Mutex` with `Local\` fallback only on `ERROR_ACCESS_DENIED`).

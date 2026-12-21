@@ -9,7 +9,7 @@ Baseline: `docs/SRS.md` (SRS v1.1).
 | `FR-SHELL-03` | Multi-Monitor (`INDEPENDENT`, `CLONE`, `SPAN`) + mixed DPI | `UC-SHELL-03` | `aerowall-win32`, `aerowall-engine` | `shell_and_display::enumerate_monitors_returns_valid_geometry_dpi_and_core_conversions` (Implemented), `IT-SHELL-03` |
 | `FR-SHELL-04` | Restore prior static Windows wallpaper on clean exit | `UC-SHELL-04` | `aerowall-win32` | `shell_and_display::live_desktop_inspection_taskbar_msg_and_guarded_attach_detach` (Implemented) |
 | `FR-WEATHER-01` | Open-Meteo Forecast + Geocoding (400 ms debounce, min 2 chars) | `UC-WEATHER-01` | `aerowall-core`, `aerowall-engine` | `UT-WEATHER-01`, `IT-WEATHER-01` |
-| `FR-WEATHER-02` | Dynamic Sunrise/Sunset sky cycle + Preview Time of Day | `UC-WEATHER-02` | `aerowall-core`, `aerowall-engine`, `aerowall-studio` | `UT-WEATHER-02`, `IT-RENDER-02` |
+| `FR-WEATHER-02` | Dynamic Sunrise/Sunset sky cycle + Preview Time of Day | `UC-WEATHER-02` | `aerowall-core`, `aerowall-engine`, `aerowall-studio` | `aerowall_engine::tests::sky_uniforms_and_day_progress_*`, `engine_smoke::live_engine_attaches_serves_ipc_and_shuts_down_cleanly` (Implemented) |
 | `FR-WEATHER-03` | Manual Weather Override sliders (`< 100 ms` response) | `UC-WEATHER-03` | `aerowall-studio`, `aerowall-engine`, `aerowall-win32` | `named_pipe_ipc::named_pipe_loopback_round_trip_latency_and_clean_shutdown` (Implemented), `PT-LAT-01` |
 | `FR-WEATHER-04` | Smooth 2–3s weather state interpolation | `UC-WEATHER-04` | `aerowall-engine` | `UT-INTERP-01` |
 | `FR-RENDER-01` | `wgpu` + WGSL FBM clouds + `>= 2,000` instanced particles @ 60 FPS | `UC-RENDER-01` | `aerowall-engine` | `IT-RENDER-01`, `PT-GPU-01` |
