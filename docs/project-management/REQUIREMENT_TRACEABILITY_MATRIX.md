@@ -10,7 +10,7 @@ Baseline: `docs/SRS.md` (SRS v1.1).
 | `FR-SHELL-04` | Restore prior static Windows wallpaper on clean exit | `UC-SHELL-04` | `aerowall-win32` | `IT-SHELL-04` |
 | `FR-WEATHER-01` | Open-Meteo Forecast + Geocoding (400 ms debounce, min 2 chars) | `UC-WEATHER-01` | `aerowall-core`, `aerowall-engine` | `UT-WEATHER-01`, `IT-WEATHER-01` |
 | `FR-WEATHER-02` | Dynamic Sunrise/Sunset sky cycle + Preview Time of Day | `UC-WEATHER-02` | `aerowall-core`, `aerowall-engine`, `aerowall-studio` | `UT-WEATHER-02`, `IT-RENDER-02` |
-| `FR-WEATHER-03` | Manual Weather Override sliders (`< 100 ms` response) | `UC-WEATHER-03` | `aerowall-studio`, `aerowall-engine` | `IT-IPC-02`, `PT-LAT-01` |
+| `FR-WEATHER-03` | Manual Weather Override sliders (`< 100 ms` response) | `UC-WEATHER-03` | `aerowall-studio`, `aerowall-engine`, `aerowall-win32` | `named_pipe_ipc::named_pipe_loopback_round_trip_latency_and_clean_shutdown` (Implemented), `PT-LAT-01` |
 | `FR-WEATHER-04` | Smooth 2–3s weather state interpolation | `UC-WEATHER-04` | `aerowall-engine` | `UT-INTERP-01` |
 | `FR-RENDER-01` | `wgpu` + WGSL FBM clouds + `>= 2,000` instanced particles @ 60 FPS | `UC-RENDER-01` | `aerowall-engine` | `IT-RENDER-01`, `PT-GPU-01` |
 | `FR-RENDER-02` | Art Styles (`MINIMAL_ATMOSPHERE`, `PIXEL_ART`) | `UC-RENDER-02` | `aerowall-engine` | `IT-RENDER-03` |
@@ -22,5 +22,5 @@ Baseline: `docs/SRS.md` (SRS v1.1).
 | `FR-SYS-02` | System Tray 1-click controls (Process 1) + HKCU Launch at Startup | `UC-SYS-02` | `aerowall-engine`, `aerowall-win32` | `IT-SYS-01`, `IT-SYS-02` |
 | `FR-SYS-03` | Auto-Pause modes (`FULLSCREEN`, `MAXIMIZED`, `PER_MONITOR`) + Whitelist | `UC-SYS-03` | `aerowall-win32`, `aerowall-core`, `aerowall-engine` | `storage_and_codec::full_repository_crud_and_cascade_delete_invariants` (Implemented), `IT-PAUSE-01` |
 | `NFR-PERF-01..04` | RAM `< 40 MB` (1080p) / `< 65 MB` (4K), CPU `< 1.5%`, GPU `< 5%`, Paused `0%` GPU | `UC-NFR-01` | `aerowall-engine` | `PT-MEM-01`, `PT-CPU-01`, `PT-GPU-01` |
-| `NFR-SEC-01..04` | Zero UAC, Current-User DACL Pipe, TLS 1.2/1.3 `rustls`, Zero LL Hooks | `UC-NFR-02` | All Crates | `ST-SEC-01`, `ST-SEC-02`, `ST-AUDIT-01` |
+| `NFR-SEC-01..04` | Zero UAC, Current-User DACL Pipe, TLS 1.2/1.3 `rustls`, Zero LL Hooks | `UC-NFR-02` | All Crates | `named_pipe_ipc::current_user_sid_and_protected_sddl_dacl_succeed`, `ipc_protocol::*` (Implemented), `ST-AUDIT-01` |
 | `EC-01..05` | `Win+D`, Borderless Fullscreen, HDR/Night Light, `WM_TIMECHANGE`, Single-Instance Mutex | `UC-EC-01..05` | `aerowall-win32`, `aerowall-engine` | `IT-EC-01` .. `IT-EC-05` |

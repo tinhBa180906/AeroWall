@@ -42,6 +42,19 @@ pub enum CoreError {
     /// Filesystem I/O error (e.g. atomic write failure).
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// IPC protocol version mismatch between client and server.
+    #[error("IPC protocol version mismatch: expected {expected}, got {actual}")]
+    IpcProtocolVersion {
+        /// Supported protocol version expected by this build.
+        expected: u32,
+        /// Version received inside the IPC envelope.
+        actual: u32,
+    },
+
+    /// IPC framing error (zero-length frame, oversized frame, or truncated payload).
+    #[error("IPC frame error: {0}")]
+    IpcFrame(String),
 }
 
 /// Convenience result alias for `aerowall-core`.

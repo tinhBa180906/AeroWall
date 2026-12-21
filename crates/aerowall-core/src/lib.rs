@@ -8,6 +8,7 @@
 
 pub mod db;
 pub mod error;
+pub mod ipc;
 pub mod layout;
 pub mod models;
 pub mod preset_codec;
