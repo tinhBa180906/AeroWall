@@ -5,15 +5,18 @@ use std::path::PathBuf;
 use aerowall_core::db::Storage;
 use aerowall_core::ipc::{EngineRuntimeState, EngineStatusSnapshot};
 use aerowall_core::models::{
-    LocationCache, PresetBundle, UserSettings, WeatherMode, WeatherOverride, WidgetLayout,
+    ArtStyle, LocationCache, PresetBundle, UserSettings, WeatherMode, WeatherOverride, WidgetLayout,
 };
 use aerowall_core::weather::{
     LiveWeatherReading, ResolvedWeatherParams, map_location_cache_to_params, map_wmo_to_params,
     parse_sun_time_minutes,
 };
 
+use crate::config::{ArtStylePreview, WeatherPreview};
+
 /// Live mutable state shared between the render loop and the Named Pipe IPC server.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct EngineState {
     /// Path to SQLite WAL database for config reload and preset switching.
     pub db_path: PathBuf,
@@ -39,6 +42,10 @@ pub struct EngineState {
     pub on_battery: bool,
     /// Optional time-of-day override in hours (`0.0..=24.0`).
     pub time_override_hours: Option<f32>,
+    /// True when the latest weather change came from a live manual slider (`0.08s` transition).
+    pub last_update_was_slider: bool,
+    /// Optional non-persisted storm flag for `--weather-preview storm`.
+    pub preview_thunderstorm: bool,
 }
 
 impl EngineState {
@@ -69,6 +76,8 @@ impl EngineState {
             paused_by_fullscreen: false,
             on_battery: false,
             time_override_hours,
+            last_update_was_slider: false,
+            preview_thunderstorm: false,
         })
     }
 
@@ -84,6 +93,8 @@ impl EngineState {
         self.live_weather = bundle.weather_override.clone();
         self.live_widgets.clone_from(&bundle.widgets);
         self.active_bundle = bundle;
+        self.last_update_was_slider = false;
+        self.preview_thunderstorm = false;
         Ok(())
     }
 
@@ -102,6 +113,8 @@ impl EngineState {
         self.live_weather = bundle.weather_override.clone();
         self.live_widgets.clone_from(&bundle.widgets);
         self.active_bundle = bundle;
+        self.last_update_was_slider = false;
+        self.preview_thunderstorm = false;
         Ok(())
     }
 
@@ -109,6 +122,95 @@ impl EngineState {
     pub fn apply_live_weather(&mut self, override_cfg: WeatherOverride) {
         self.live_weather = override_cfg;
         self.active_bundle.preset.weather_mode = WeatherMode::Override;
+        self.last_update_was_slider = true;
+        self.preview_thunderstorm = false;
+    }
+
+    /// Applies non-persisted CLI preview overrides strictly in memory (never mutates SQLite).
+    pub fn apply_cli_previews(
+        &mut self,
+        weather: Option<WeatherPreview>,
+        art_style: Option<ArtStylePreview>,
+    ) {
+        if let Some(style) = art_style {
+            self.active_bundle.preset.art_style = match style {
+                ArtStylePreview::Minimal => ArtStyle::MinimalAtmosphere,
+                ArtStylePreview::Pixel => ArtStyle::PixelArt,
+            };
+        }
+        if let Some(preview) = weather {
+            let (ov, storm) = match preview {
+                WeatherPreview::Clear => (
+                    WeatherOverride {
+                        cloud_density: 0.08,
+                        rain_intensity: 0.0,
+                        snow_intensity: 0.0,
+                        wind_speed: 0.10,
+                        wind_angle: 0,
+                        fog_level: 0.0,
+                        sky_tint: "#4A90E2".to_owned(),
+                        ..WeatherOverride::default()
+                    },
+                    false,
+                ),
+                WeatherPreview::Cloudy => (
+                    WeatherOverride {
+                        cloud_density: 0.82,
+                        rain_intensity: 0.0,
+                        snow_intensity: 0.0,
+                        wind_speed: 0.30,
+                        wind_angle: 12,
+                        fog_level: 0.15,
+                        sky_tint: "#7C8EA3".to_owned(),
+                        ..WeatherOverride::default()
+                    },
+                    false,
+                ),
+                WeatherPreview::Rain => (
+                    WeatherOverride {
+                        cloud_density: 0.88,
+                        rain_intensity: 0.75,
+                        snow_intensity: 0.0,
+                        wind_speed: 0.55,
+                        wind_angle: -18,
+                        fog_level: 0.30,
+                        sky_tint: "#43586E".to_owned(),
+                        ..WeatherOverride::default()
+                    },
+                    false,
+                ),
+                WeatherPreview::Snow => (
+                    WeatherOverride {
+                        cloud_density: 0.80,
+                        rain_intensity: 0.0,
+                        snow_intensity: 0.85,
+                        wind_speed: 0.25,
+                        wind_angle: 10,
+                        fog_level: 0.35,
+                        sky_tint: "#8EA5BC".to_owned(),
+                        ..WeatherOverride::default()
+                    },
+                    false,
+                ),
+                WeatherPreview::Storm => (
+                    WeatherOverride {
+                        cloud_density: 1.0,
+                        rain_intensity: 1.0,
+                        snow_intensity: 0.0,
+                        wind_speed: 0.85,
+                        wind_angle: -28,
+                        fog_level: 0.45,
+                        sky_tint: "#222B3B".to_owned(),
+                        ..WeatherOverride::default()
+                    },
+                    true,
+                ),
+            };
+            self.live_weather = ov;
+            self.active_bundle.preset.weather_mode = WeatherMode::Override;
+            self.preview_thunderstorm = storm;
+            self.last_update_was_slider = false;
+        }
     }
 
     /// Updates live Open-Meteo weather snapshot and optional persisted `LocationCache`.
@@ -118,6 +220,7 @@ impl EngineState {
         updated_cache: Option<LocationCache>,
     ) {
         self.live_weather_reading = Some(reading);
+        self.last_update_was_slider = false;
         if let Some(cache) = updated_cache {
             self.cached_location = Some(cache);
         }
@@ -126,6 +229,7 @@ impl EngineState {
     /// Applies an offline fresh `LocationCache` snapshot for immediate rendering.
     pub fn apply_cached_location(&mut self, cache: LocationCache) {
         self.cached_location = Some(cache);
+        self.last_update_was_slider = false;
     }
 
     /// Resolves unified renderer-ready atmospheric parameters for the active preset mode:
@@ -135,7 +239,13 @@ impl EngineState {
     #[must_use]
     pub fn effective_weather_params(&self) -> ResolvedWeatherParams {
         match self.active_bundle.preset.weather_mode {
-            WeatherMode::Override => ResolvedWeatherParams::from_override(&self.live_weather),
+            WeatherMode::Override => {
+                let mut p = ResolvedWeatherParams::from_override(&self.live_weather);
+                if self.preview_thunderstorm {
+                    p.is_thunderstorm = true;
+                }
+                p
+            }
             WeatherMode::Realtime => {
                 if let Some(ref reading) = self.live_weather_reading {
                     map_wmo_to_params(reading)

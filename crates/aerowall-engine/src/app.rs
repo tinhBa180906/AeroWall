@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use aerowall_core::ipc::EngineRuntimeState;
 use aerowall_win32::display::MonitorInfo;
-use aerowall_win32::memory::query_current_process_working_set_bytes;
+use aerowall_win32::memory::query_current_process_memory;
 use aerowall_win32::os_version::WindowsVersion;
 use aerowall_win32::shell::{
     AttachedWallpaperState, WallpaperAttachStrategy, inspect_desktop_hierarchy, is_window_valid,
@@ -22,7 +22,10 @@ use winit::window::{Window, WindowAttributes, WindowId};
 
 use crate::config::EngineConfig;
 use crate::ipc_bridge::{EngineUserEvent, IpcBridgeHandle};
-use crate::renderer::{SkyRenderer, SkyUniforms, compute_day_progress};
+use crate::renderer::{
+    PARTICLE_COUNT, SLIDER_TRANSITION_DURATION_SECS, SkyRenderer, WEATHER_TRANSITION_DURATION_SECS,
+    WeatherTransition, WeatherUniforms, compute_day_progress,
+};
 use crate::state::EngineState;
 use crate::weather::{OpenMeteoClient, WeatherSyncWorker};
 
@@ -31,11 +34,13 @@ const SHELL_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 struct ActiveDesktopSession {
     window: Arc<Window>,
     renderer: SkyRenderer,
+    transition: WeatherTransition,
     strategy: Box<dyn WallpaperAttachStrategy>,
     attached: AttachedWallpaperState,
     ipc_bridge: IpcBridgeHandle,
     weather_worker: Option<WeatherSyncWorker>,
     last_shell_check: Instant,
+    last_frame_at: Instant,
     next_frame_at: Instant,
 }
 
@@ -52,6 +57,7 @@ struct EngineApp {
 }
 
 impl EngineApp {
+    #[allow(clippy::too_many_lines)]
     fn initialize_session(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
         let mon = &self.primary_monitor;
         let width = u32::try_from(mon.bounds.width().max(1)).unwrap_or(1);
@@ -82,12 +88,24 @@ impl EngineApp {
 
         window.set_visible(true);
 
-        let renderer =
+        let mut renderer =
             SkyRenderer::new(&window).context("failed to initialize wgpu SkyRenderer")?;
+
+        let initial_weather = match self.state.lock() {
+            Ok(guard) => {
+                renderer.sync_custom_background(
+                    guard.active_bundle.preset.art_style,
+                    guard.active_bundle.preset.bg_image_path.as_deref(),
+                );
+                guard.effective_weather_params()
+            }
+            Err(_) => aerowall_core::weather::ResolvedWeatherParams::default(),
+        };
+        let transition = WeatherTransition::new(&initial_weather);
 
         let adapter = renderer.adapter_info();
         let format = renderer.surface_format();
-        let ws_mb = current_working_set_mb();
+        let (ws_mb, priv_mb) = current_memory_mb();
 
         info!(
             os_build = self.os_version.build,
@@ -98,7 +116,9 @@ impl EngineApp {
             adapter_name = %adapter.name,
             gpu_backend = ?adapter.backend,
             surface_format = ?format,
+            particle_capacity = PARTICLE_COUNT,
             working_set_mb = format_args!("{ws_mb:.2}"),
+            private_usage_mb = format_args!("{priv_mb:.2}"),
             "aerowall-engine attached and renderer initialized"
         );
 
@@ -147,11 +167,13 @@ impl EngineApp {
         self.session = Some(ActiveDesktopSession {
             window,
             renderer,
+            transition,
             strategy,
             attached,
             ipc_bridge,
             weather_worker,
             last_shell_check: now,
+            last_frame_at: now,
             next_frame_at: now,
         });
 
@@ -164,9 +186,10 @@ impl EngineApp {
         }
         self.shutting_down = true;
 
-        let ws_mb = current_working_set_mb();
+        let (ws_mb, priv_mb) = current_memory_mb();
         info!(
             working_set_mb = format_args!("{ws_mb:.2}"),
+            private_usage_mb = format_args!("{priv_mb:.2}"),
             "shutting down aerowall-engine cleanly"
         );
 
@@ -281,36 +304,72 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let (paused, weather, override_hours, sunrise_min, sunset_min) =
-                    match self.state.lock() {
-                        Ok(guard) => {
-                            let (sr, ss) = guard.active_sunrise_sunset_minutes();
-                            (
-                                guard.is_paused(),
-                                guard.effective_weather_params(),
-                                guard.time_override_hours,
-                                sr,
-                                ss,
-                            )
-                        }
-                        Err(_) => return,
-                    };
+                let (
+                    paused,
+                    weather,
+                    is_slider,
+                    override_hours,
+                    sunrise_min,
+                    sunset_min,
+                    art_style,
+                    bg_fit_mode,
+                    bg_image_path,
+                ) = match self.state.lock() {
+                    Ok(guard) => {
+                        let (sr, ss) = guard.active_sunrise_sunset_minutes();
+                        (
+                            guard.is_paused(),
+                            guard.effective_weather_params(),
+                            guard.last_update_was_slider,
+                            guard.time_override_hours,
+                            sr,
+                            ss,
+                            guard.active_bundle.preset.art_style,
+                            guard.active_bundle.preset.bg_fit_mode,
+                            guard.active_bundle.preset.bg_image_path.clone(),
+                        )
+                    }
+                    Err(_) => return,
+                };
 
                 if paused {
                     return;
                 }
 
-                let Some(session) = self.session.as_ref() else {
+                let Some(session) = self.session.as_mut() else {
                     return;
                 };
 
+                session
+                    .renderer
+                    .sync_custom_background(art_style, bg_image_path.as_deref());
+
+                let now = Instant::now();
+                let dt_secs = now
+                    .saturating_duration_since(session.last_frame_at)
+                    .as_secs_f32();
+                session.last_frame_at = now;
+
+                let duration = if is_slider {
+                    SLIDER_TRANSITION_DURATION_SECS
+                } else {
+                    WEATHER_TRANSITION_DURATION_SECS
+                };
+                session.transition.set_target(&weather, duration);
+                let _ = session.transition.advance(dt_secs);
+
                 let (w, h) = session.renderer.size();
-                let uniforms = SkyUniforms::build(
+                let (bg_size, has_custom_bg) = session.renderer.background_state();
+                let uniforms = WeatherUniforms::build(
                     self.start_time.elapsed().as_secs_f32(),
                     compute_day_progress(override_hours, sunrise_min, sunset_min),
-                    &weather,
+                    session.transition.current(),
                     w,
                     h,
+                    bg_size,
+                    art_style,
+                    bg_fit_mode,
+                    has_custom_bg,
                 );
 
                 match session.renderer.render(&uniforms) {
@@ -428,7 +487,7 @@ fn extract_win32_hwnd(window: &Window) -> anyhow::Result<isize> {
     }
 }
 
-#[allow(clippy::cast_precision_loss)]
-fn current_working_set_mb() -> f64 {
-    query_current_process_working_set_bytes().map_or(0.0, |b| b as f64 / (1024.0 * 1024.0))
+fn current_memory_mb() -> (f64, f64) {
+    query_current_process_memory()
+        .map_or((0.0, 0.0), |m| (m.working_set_mb(), m.private_usage_mb()))
 }
