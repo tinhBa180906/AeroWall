@@ -10,13 +10,17 @@ use tracing::{info, warn};
 use winit::event_loop::EventLoopProxy;
 
 use crate::state::EngineState;
+use crate::tray::{TrayAction, spawn_studio_app};
+use crate::watchdog_worker::WatchdogWakeHandle;
 use crate::weather::WeatherWakeHandle;
 
-/// Custom events sent from background IPC / Ctrl+C / smoke-timer threads to `winit`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Custom events sent from background IPC / Tray / Watchdog / Ctrl+C threads to `winit`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineUserEvent {
     /// Wake the event loop to apply updated state or render immediately.
     WakeRender,
+    /// User invoked an action from the Process 1 Windows System Tray menu.
+    TrayAction(TrayAction),
     /// Initiate clean detach, IPC shutdown, and process exit.
     Shutdown,
 }
@@ -40,6 +44,7 @@ impl IpcBridgeHandle {
         state: Arc<Mutex<EngineState>>,
         proxy: EventLoopProxy<EngineUserEvent>,
         weather_wake: Option<WeatherWakeHandle>,
+        watchdog_wake: Option<WatchdogWakeHandle>,
     ) -> anyhow::Result<Self> {
         let server = Arc::new(NamedPipeServer::bind(pipe_name)?);
         let shutdown_flag = Arc::new(AtomicBool::new(false));
@@ -51,7 +56,13 @@ impl IpcBridgeHandle {
             .name("aerowall-ipc-server".to_owned())
             .spawn(move || {
                 if let Err(err) = server_bg.serve_until_stopped(&flag_bg, |req| {
-                    handle_ipc_request(&state, &proxy, weather_wake.as_ref(), req)
+                    handle_ipc_request(
+                        &state,
+                        &proxy,
+                        weather_wake.as_ref(),
+                        watchdog_wake.as_ref(),
+                        req,
+                    )
                 }) {
                     warn!("IPC server loop exited with error: {err}");
                 }
@@ -85,6 +96,7 @@ fn handle_ipc_request(
     state_lock: &Arc<Mutex<EngineState>>,
     proxy: &EventLoopProxy<EngineUserEvent>,
     weather_wake: Option<&WeatherWakeHandle>,
+    watchdog_wake: Option<&WatchdogWakeHandle>,
     request: IpcRequest,
 ) -> IpcResponse {
     match request {
@@ -115,6 +127,9 @@ fn handle_ipc_request(
                 };
             }
             if let Some(wake) = weather_wake {
+                wake.wake();
+            }
+            if let Some(wake) = watchdog_wake {
                 wake.wake();
             }
             let _ = proxy.send_event(EngineUserEvent::WakeRender);
@@ -187,6 +202,9 @@ fn handle_ipc_request(
                     message: format!("failed exiting edit mode: {err}"),
                 };
             }
+            if let Some(wake) = watchdog_wake {
+                wake.wake();
+            }
             let _ = proxy.send_event(EngineUserEvent::WakeRender);
             IpcResponse::Ack
         }
@@ -203,7 +221,8 @@ fn handle_ipc_request(
             IpcResponse::Ack
         }
         IpcRequest::OpenStudio => {
-            info!("received OpenStudio IPC request (Studio spawn wired in Phase 4)");
+            info!("received OpenStudio IPC request; spawning aerowall-studio.exe");
+            spawn_studio_app(false);
             IpcResponse::Ack
         }
         IpcRequest::Shutdown => {

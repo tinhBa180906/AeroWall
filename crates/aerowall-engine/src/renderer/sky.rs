@@ -172,8 +172,20 @@ pub fn generate_particle_seeds(count: u32) -> Vec<ParticleSeed> {
 /// particle draw call completely.
 #[must_use]
 pub fn active_particle_instance_count(rain_intensity: f32, snow_intensity: f32) -> u32 {
+    active_particle_instance_count_scaled(rain_intensity, snow_intensity, 1.0)
+}
+
+/// Computes GPU particle instances with an additional density multiplier (e.g. `0.60` in `EcoMode`
+/// for 40% reduction per `UC-05` Step 4).
+#[must_use]
+pub fn active_particle_instance_count_scaled(
+    rain_intensity: f32,
+    snow_intensity: f32,
+    density_scale: f32,
+) -> u32 {
     let combined = (rain_intensity.max(0.0) + snow_intensity.max(0.0)).clamp(0.0, 1.0);
-    if combined < 0.005 {
+    let scale = density_scale.clamp(0.0, 1.0);
+    if combined < 0.005 || scale <= 0.0 {
         return 0;
     }
     #[allow(
@@ -181,7 +193,7 @@ pub fn active_particle_instance_count(rain_intensity: f32, snow_intensity: f32) 
         clippy::cast_sign_loss,
         clippy::cast_precision_loss
     )]
-    let count = (combined * PARTICLE_COUNT as f32).round() as u32;
+    let count = (combined * scale * PARTICLE_COUNT as f32).round() as u32;
     count.clamp(1, PARTICLE_COUNT)
 }
 
@@ -628,6 +640,7 @@ impl SkyRenderer {
     pub fn render(
         &mut self,
         uniforms: &WeatherUniforms,
+        particle_density_scale: f32,
         widgets: &[WidgetLayout],
         widget_ctx: &WidgetDataContext,
         monitor_rect: &MonitorRect,
@@ -649,8 +662,11 @@ impl SkyRenderer {
                 label: Some("aerowall-weather-encoder"),
             });
 
-        let active_particles =
-            active_particle_instance_count(uniforms.rain_intensity, uniforms.snow_intensity);
+        let active_particles = active_particle_instance_count_scaled(
+            uniforms.rain_intensity,
+            uniforms.snow_intensity,
+            particle_density_scale,
+        );
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

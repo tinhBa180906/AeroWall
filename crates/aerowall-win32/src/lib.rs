@@ -11,6 +11,8 @@ pub mod memory;
 pub mod os_version;
 pub mod shell;
 pub mod single_instance;
+pub mod startup;
+pub mod watchdog;
 
 /// Returns `true` when compiled for a Windows target.
 #[must_use]

@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added — Phase 3 Milestone (`TASK-3.2`)
+- Implemented `aerowall-win32::watchdog` (`ForegroundWindowSample`, `PowerStatus`, `is_ignored_system_window`, `matches_whitelist` for `Exact`/`Prefix`/`Contains`, `rect_coverage_ratio`, `should_autopause` for `Fullscreen`/`Maximized`/`PerMonitor` + `>= 95%` Borderless Fullscreen, and live `query_foreground_window` / `query_power_status` probes).
+- Implemented `aerowall-win32::startup` (`OwnedRegKey` RAII, UAC-free `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` management via `is_startup_enabled`/`set_startup_enabled`, plus isolated subkey test helpers).
+- Implemented `aerowall-engine::watchdog_worker` (Condvar-driven `500 ms` poll waking `winit` only on state changes), `EcoMode` (`min(fps_limit, 30)` + `0.60x` particle density scale), and `EditPreview` immunity against fullscreen Auto-Pause.
+- Implemented `aerowall-engine::tray` (Process 1 `tray-icon` controller per `GAP-01` with procedural 32×32 RGBA icon, `Switch Preset` submenu, HKCU Startup checkbox, `--no-tray` flag, sibling `aerowall-studio.exe` spawner, and clean icon removal on shutdown).
+- Added `ADR-012`, `watchdog_and_startup` + `watchdog_and_tray` integration tests (47/47 workspace tests passing), and `--release` live Tray + Watchdog smoke verification.
+
 ### Added — Phase 3 (`TASK-3.1`)
 - Implemented `aerowall-engine::renderer::widget_format` (`WidgetDataContext`, panic-safe `format_clock`, `format_date_safe` with fallback, `format_weather_badge` supporting `°C`/`°F` and Vietnamese Unicode, `parse_hex_rgba`).
 - Integrated `glyphon 0.8` (`cosmic-text 0.12`) as Layer 3 inside `SkyRenderer`'s single `wgpu::RenderPass` (`WidgetRenderer` with Windows system font discovery, HiDPI scaling, `aerowall_core::layout` positioning + Safe-Area clamping, Drop Shadows, dirty-check shaping cache, and `TextAtlas::trim()`).

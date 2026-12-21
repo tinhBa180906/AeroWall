@@ -73,17 +73,26 @@ fn live_engine_attaches_serves_ipc_and_shuts_down_cleanly() -> TestResult {
 
     let timeout = Duration::from_secs(2);
 
-    // 1. Verify initial ActiveRender status
+    // 1. Verify initial live status (ActiveRender, EcoMode on battery, or Auto-Paused if the
+    // host machine currently has a fullscreen/borderless window in the foreground).
     let status = NamedPipeClient::send(&pipe_name, IpcRequest::GetEngineStatus, timeout)?;
     assert!(
         matches!(
             status,
-            IpcResponse::Status(ref snap) if snap.state == EngineRuntimeState::ActiveRender
+            IpcResponse::Status(ref snap)
+                if !snap.paused_by_user
+                    && matches!(
+                        snap.state,
+                        EngineRuntimeState::ActiveRender
+                            | EngineRuntimeState::EcoMode
+                            | EngineRuntimeState::Paused
+                    )
+                    && (snap.state != EngineRuntimeState::Paused || snap.paused_by_fullscreen)
         ),
-        "expected ActiveRender status, got {status:?}"
+        "expected ActiveRender/EcoMode or fullscreen Auto-Paused status, got {status:?}"
     );
 
-    // 2. Pause -> verify Paused state (0 FPS)
+    // 2. Pause -> verify Paused state (0 FPS, paused_by_user = true)
     let pause_ack = NamedPipeClient::send(&pipe_name, IpcRequest::SetPaused(true), timeout)?;
     assert_eq!(pause_ack, IpcResponse::Ack);
 
@@ -91,9 +100,12 @@ fn live_engine_attaches_serves_ipc_and_shuts_down_cleanly() -> TestResult {
     assert!(
         matches!(
             paused_status,
-            IpcResponse::Status(ref snap) if snap.state == EngineRuntimeState::Paused && snap.target_fps == 0
+            IpcResponse::Status(ref snap)
+                if snap.state == EngineRuntimeState::Paused
+                    && snap.paused_by_user
+                    && snap.target_fps == 0
         ),
-        "expected Paused status with 0 FPS, got {paused_status:?}"
+        "expected Paused status with paused_by_user=true and 0 FPS, got {paused_status:?}"
     );
 
     // 3. Apply live weather override -> Ack

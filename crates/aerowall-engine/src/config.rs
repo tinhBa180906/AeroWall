@@ -49,6 +49,8 @@ pub struct EngineConfig {
     pub weather_preview: Option<WeatherPreview>,
     /// Optional non-persisted art style preview override (`--art-style-preview`).
     pub art_style_preview: Option<ArtStylePreview>,
+    /// Disables Windows System Tray icon creation (useful for headless/CI smoke tests).
+    pub no_tray: bool,
 }
 
 impl EngineConfig {
@@ -84,6 +86,7 @@ impl EngineConfig {
             smoke_exit_after_ms: None,
             weather_preview: None,
             art_style_preview: None,
+            no_tray: false,
         };
 
         let mut i = 0;
@@ -144,6 +147,9 @@ impl EngineConfig {
                             bail!("invalid --art-style-preview '{other}' (expected minimal|pixel)")
                         }
                     });
+                }
+                "--no-tray" => {
+                    config.no_tray = true;
                 }
                 unknown => {
                     bail!("unrecognized CLI flag: '{unknown}'");
