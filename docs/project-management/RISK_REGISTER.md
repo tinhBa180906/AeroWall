@@ -17,3 +17,9 @@
 | `TR-02` | Borderless Fullscreen False Positives in Auto-Pause (`EC-02`) | Medium | Medium | Compare `GetWindowRect` against monitor bounds while excluding Windows shell classes (`Progman`, `WorkerW`, `Shell_TrayWnd`) and consulting `AUTOPAUSE_WHITELIST`. | Open |
 | `TR-03` | HDR / Windows Night Light Color Washout (`EC-03`) | Medium | Medium | Select sRGB-compatible `wgpu` surface format, avoid bypassing DWM color management, and test with Windows HDR + Night Light enabled. | Open |
 | `TR-04` | SQLite Contention Between Engine and Studio | Low | Medium | Enable SQLite WAL mode (`PRAGMA journal_mode = WAL`), configure `busy_timeout`, serialize writes through clean transactions, and use Named Pipe IPC for live state updates. | Open |
+
+## Technical Debt Register (`TD-*`)
+
+| ID | Title | Observed Evidence | Planned Resolution | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| `TD-01` | DX12 Total `WorkingSetSize` vs `PrivateUsage` & `wgpu` Memory Tuning | Release PoC (`TASK-1.4`) measured `133.77–136.64 MB` total `WorkingSetSize` on `Intel(R) UHD Graphics` DX12 due to mapped Intel/DX12 user-mode driver DLLs and `gpu-allocator` pools. | Instrument `PrivateUsage` (`PROCESS_MEMORY_COUNTERS_EX`), verify `MemoryHints::MemoryUsage`, and evaluate backend/trimming tuning in `TASK-2.2` / Phase 5 (`NFR-PERF-01`). | Open |

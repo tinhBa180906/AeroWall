@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added — Phase 2 (`TASK-2.1`)
+- Implemented `aerowall-core::weather` (`#![forbid(unsafe_code)]`, zero HTTP deps): full WMO (`0..=99`) -> `ResolvedWeatherParams` mapping, real sunrise/sunset `compute_solar_day_progress`, Geocoding query validation (`>= 2` chars, `400 ms` debounce), and exponential backoff (`60s -> 300s -> 900s`).
+- Implemented `aerowall-engine::weather::client` (`OpenMeteoClient` using `reqwest::blocking` + `rustls-tls`, HTTPS-only production enforcement, TLS 1.2+, `10s` timeout).
+- Implemented `aerowall-engine::weather::worker` (`WeatherSyncWorker` Condvar-driven background thread with 6-hour SQLite `location_cache` offline fallback, `ReloadConfig` wake, and `< 500 ms` shutdown).
+- Wired `effective_weather_params()` and real sunrise/sunset solar progress into `EngineState` and `SkyRenderer`.
+- Added `ADR-009`, recorded `TD-01` in `RISK_REGISTER.md`, and added deterministic offline WMO + local mock HTTP server integration tests.
+
 ### Added — Phase 1 Milestone (`TASK-1.4`)
 - Added `aerowall-win32::display::enable_per_monitor_dpi_awareness` (Per-Monitor V2 DPI) and `aerowall-win32::memory::query_current_process_working_set_bytes`.
 - Implemented `aerowall-engine` Phase 1 Milestone PoC runtime: CLI config, rolling `tracing` logs, Single-Instance Mutex enforcement (`EC-05`), SQLite WAL state loading, hidden-until-attached `winit` desktop window with 24H2+ attachment & shell recovery, `wgpu` (`DX12 -> Vulkan -> GL`, `LowPower`, `sRGB`, `Fifo`) atmospheric sky gradient WGSL shader, frame pacing (`WaitUntil` / `Wait` on pause), and background Named Pipe IPC bridge.
