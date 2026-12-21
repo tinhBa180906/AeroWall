@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added — Phase 1 (`TASK-1.2`)
+- Implemented `aerowall-core::ipc` versioned IPC contract (`IPC_PROTOCOL_VERSION = 1`, `DEFAULT_PIPE_NAME`, `MAX_IPC_FRAME_BYTES = 1 MiB`), `EngineRuntimeState`, `EngineStatusSnapshot`, `IpcRequest`/`IpcResponse` envelopes, and length-prefixed framing (`encode_frame`, `decode_frame_from_reader`, `validate_request_envelope`).
+- Implemented `aerowall-win32::error` (`Win32Error`) and RAII handle/memory wrappers (`OwnedHandle`, `LocalAllocGuard`).
+- Implemented `aerowall-win32::ipc::security` (`current_user_sid_string`, `CurrentUserSecurityDescriptor` with protected SDDL `D:P(A;;GA;;;<USER_SID>)`).
+- Implemented `aerowall-win32::ipc::pipe` (`NamedPipeServer`, `NamedPipeClient`) using `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, and overlapped I/O with deterministic shutdown and bounded timeouts.
+- Added `ADR-006` and IPC protocol + Windows Named Pipe loopback integration tests.
+
 ### Added — Phase 1 (`TASK-1.1`)
 - Implemented `aerowall-core::error` (`CoreError` via `thiserror`) with zero `.unwrap()` / `.expect()` in production paths.
 - Implemented `aerowall-core::models` covering all 7 ERD v1.3 entities (`UserSettings`, `Preset`, `WeatherOverride`, `MonitorProfile`, `WidgetLayout`, `LocationCache` with `is_fresh`, `AutoPauseWhitelistEntry`) and strict `validate()` invariants.

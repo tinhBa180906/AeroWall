@@ -3,8 +3,8 @@
 | Task ID | Phase | Title | Target Crate(s) / Area | Status | Branch | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-0.1` | Phase 0 | Environment Inspection, Foundation Scaffold, Skills Audit & Governance | Workspace, `docs/`, `.agents/` | `DONE` | `chore/phase-0-foundation` | Merged to `main` (`ad4e7b4`) |
-| `TASK-1.1` | Phase 1 | Core Domain Models, SQLite ERD v1.3 WAL Repository, `.awpreset` Codec & Layout Math | `aerowall-core` | `DONE` | `feature/task-1-1-core-data-schema` | 7-table ERD v1.3, WAL, JSON/TOML/Base64 codec, DPI math |
-| `TASK-1.2` | Phase 1 | Shared IPC Contract & Named Pipe Current-User DACL | `aerowall-core`, `aerowall-win32` | `TODO` | — | GAP-06 (`\\.\pipe\aerowall_ipc_v1`) |
+| `TASK-1.1` | Phase 1 | Core Domain Models, SQLite ERD v1.3 WAL Repository, `.awpreset` Codec & Layout Math | `aerowall-core` | `DONE` | `feature/task-1-1-core-data-schema` | Merged to `main` (`ddaa0ad`) |
+| `TASK-1.2` | Phase 1 | Shared IPC Protocol Contract & Windows Named Pipe Transport (Current-User DACL) | `aerowall-core`, `aerowall-win32` | `DONE` | `feature/task-1-2-ipc-named-pipe` | GAP-06 (`\\.\pipe\aerowall_ipc_v1`), SDDL DACL, overlapped I/O |
 | `TASK-2.1` | Phase 2 | Single-Instance Mutex & Win32 Shell Attachment Strategies | `aerowall-win32` | `TODO` | — | Win10 + Win11 24H2+ (Build 26100+) |
 | `TASK-2.2` | Phase 2 | Multi-Monitor, `TaskbarCreated` & Clean Wallpaper Restore | `aerowall-win32` | `TODO` | — | `< 3 s` reattach |
 | `TASK-2.3` | Phase 2 | Auto-Pause Watchdog & System Tray Controller | `aerowall-win32`, `aerowall-engine` | `TODO` | — | GAP-01, GAP-05, EC-02 |

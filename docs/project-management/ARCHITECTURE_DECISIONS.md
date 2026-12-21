@@ -31,3 +31,12 @@
 - **Context:** Achieving 60 FPS with `>= 2,000` particles under `< 5%` iGPU and `< 40 MB` RAM requires modern GPU instancing without heavy browser runtimes (CEF/WebView2) or garbage-collected runtimes.
 - **Decision:** Render natively with `wgpu` + WGSL shaders and `glyphon`/`cosmic-text` text rendering, configured with sRGB-compatible swapchains for HDR/Night Light resilience (EC-03). Use Rust Edition `2024` (verified `rustc 1.100.1 >= 1.85.0`) and enforce 400 ms debounce + min 2 chars on Open-Meteo Geocoding queries.
 - **Consequences:** Minimal binary footprint, predictable frame pacing, zero GC pauses, and modern Rust 2024 language ergonomics.
+
+## ADR-006: Length-Prefixed IPC Framing & Current-User SDDL Named Pipe Security (`TASK-1.2`, GAP-06)
+- **Status:** Accepted
+- **Context:** Process 1 (`aerowall-engine`) and Process 2 (`aerowall-studio`) exchange live slider/widget updates over `\\.\pipe\aerowall_ipc_v1`. The transport must prevent cross-user or remote SMB access, avoid DoS allocations from malformed frames, and shut down deterministically without hanging `ConnectNamedPipe`.
+- **Decision:**
+  - Define versioned `IpcRequestEnvelope` / `IpcResponseEnvelope` (`IPC_PROTOCOL_VERSION = 1`) in `aerowall-core::ipc` (`#![forbid(unsafe_code)]`) using `[4-byte LE u32 length][UTF-8 JSON]` framing with a strict `1 MiB` (`MAX_IPC_FRAME_BYTES`) ceiling validated before buffer allocation.
+  - Secure `CreateNamedPipeW` in `aerowall-win32::ipc` with `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, and a protected Current-User SDDL DACL (`D:P(A;;GA;;;<USER_SID>)`) built dynamically from the current process token.
+  - Use `FILE_FLAG_OVERLAPPED` with RAII `OwnedHandle` / `LocalAllocGuard` wrappers and a manual-reset stop event (`WaitForMultipleObjects`) for instant, leak-free shutdown.
+- **Consequences:** Sub-millisecond local loopback latency (`<< 50 ms` NFR budget), zero UAC elevation, strong local security boundary, and clean cancellation on engine exit.
