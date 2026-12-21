@@ -60,3 +60,12 @@
   - Render the Phase 1 time-of-day atmospheric sky gradient via a single vertex-buffer-free full-screen triangle (`sky.wgsl`) with triangular-PDF dithering and automatic `SurfaceError::Lost | Outdated` reconfiguration.
   - Pace active rendering via `winit` `ControlFlow::WaitUntil(next_frame_at)` and halt submissions completely via `ControlFlow::Wait` (`0 FPS`) when paused.
 - **Consequences:** Crisp native physical resolution, low CPU/GPU overhead, HDR/Night Light accuracy, and clean `0%` GPU idle behavior when paused.
+
+## ADR-009: Pure Core Weather Mapping, `reqwest::blocking` + `rustls` HTTPS Client & Condvar Sync Worker (`TASK-2.1`)
+- **Status:** Accepted
+- **Context:** Real-time weather synchronization must fetch Open-Meteo Forecast and Geocoding data securely over TLS 1.2/1.3 without API keys, stay resilient offline (`<= 6h` cache fallback + exponential backoff), and avoid bloating `aerowall-core` or background RAM with heavy multi-threaded async runtimes.
+- **Decision:**
+  - Isolate pure WMO (`0..=99`) mapping, sunrise/sunset solar progress math (`FR-WEATHER-02`), Geocoding query validation (`>= 2` chars, `400 ms` debounce, `GAP-07`), and backoff schedules (`60s -> 300s -> 900s`) inside `aerowall-core::weather` (`#![forbid(unsafe_code)]`, zero HTTP/async deps).
+  - Implement `OpenMeteoClient` inside `aerowall-engine::weather::client` using `reqwest::blocking` + `rustls-tls` (`https_only(true)` in production, `TLS 1.2+`, `10s` timeout).
+  - Run `WeatherSyncWorker` on a single dedicated OS thread using `Mutex + Condvar` waits so `ReloadConfig` and `Shutdown` wake instantaneously (`< 500 ms` shutdown) with zero polling overhead.
+- **Consequences:** Minimal memory footprint, 100% offline-testable via local `127.0.0.1` mock servers, and seamless fallback between live weather, 6-hour SQLite `location_cache`, and manual `WeatherMode::Override` sliders.

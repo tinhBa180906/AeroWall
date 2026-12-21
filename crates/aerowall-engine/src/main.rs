@@ -6,17 +6,14 @@
 
 #![forbid(unsafe_code)]
 
-mod app;
-mod config;
-mod ipc_bridge;
-mod logging;
-mod renderer;
-mod state;
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aerowall_core::ipc::IpcRequest;
+use aerowall_engine::app;
+use aerowall_engine::config::EngineConfig;
+use aerowall_engine::logging::init_logging;
+use aerowall_engine::state::EngineState;
 use aerowall_win32::display::{enable_per_monitor_dpi_awareness, enumerate_monitors};
 use aerowall_win32::ipc::NamedPipeClient;
 use aerowall_win32::os_version::query_windows_version;
@@ -25,10 +22,6 @@ use aerowall_win32::single_instance::{
 };
 use anyhow::Context;
 use tracing::info;
-
-use crate::config::EngineConfig;
-use crate::logging::init_logging;
-use crate::state::EngineState;
 
 fn main() -> anyhow::Result<()> {
     // 1. Enable Per-Monitor V2 DPI awareness before any display/window query.
@@ -88,10 +81,9 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use aerowall_core::models::WeatherOverride;
-
-    use crate::config::EngineConfig;
-    use crate::renderer::sky::{
+    use aerowall_core::weather::ResolvedWeatherParams;
+    use aerowall_engine::config::EngineConfig;
+    use aerowall_engine::renderer::sky::{
         SKY_WGSL_SOURCE, SkyUniforms, compute_day_progress, parse_hex_rgb_linear,
     };
 
@@ -129,9 +121,9 @@ mod tests {
         assert_eq!(std::mem::size_of::<SkyUniforms>(), 48);
         assert_eq!(std::mem::size_of::<SkyUniforms>() % 16, 0);
 
-        let midnight = compute_day_progress(Some(0.0));
-        let noon = compute_day_progress(Some(12.0));
-        let dusk = compute_day_progress(Some(18.0));
+        let midnight = compute_day_progress(Some(0.0), None, None);
+        let noon = compute_day_progress(Some(12.0), None, None);
+        let dusk = compute_day_progress(Some(18.0), None, None);
         assert!((midnight - 0.0).abs() < 1e-5);
         assert!((noon - 0.5).abs() < 1e-5);
         assert!((dusk - 0.75).abs() < 1e-5);
@@ -141,7 +133,7 @@ mod tests {
         assert!((white[0] - 1.0).abs() < 1e-5);
         assert!((black[0] - 0.0).abs() < 1e-5);
 
-        let uniforms = SkyUniforms::build(1.5, noon, &WeatherOverride::default(), 1920, 1080);
+        let uniforms = SkyUniforms::build(1.5, noon, &ResolvedWeatherParams::default(), 1920, 1080);
         assert!((uniforms.resolution[0] - 1920.0).abs() < f32::EPSILON);
         assert!((uniforms.resolution[1] - 1080.0).abs() < f32::EPSILON);
     }
