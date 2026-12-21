@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use aerowall_core::db::Storage;
 use aerowall_core::ipc::{EngineRuntimeState, EngineStatusSnapshot};
 use aerowall_core::models::{
-    ArtStyle, LocationCache, PresetBundle, UserSettings, WeatherMode, WeatherOverride, WidgetLayout,
+    ArtStyle, AutoPauseWhitelistEntry, LocationCache, PresetBundle, UserSettings, WeatherMode,
+    WeatherOverride, WidgetLayout,
 };
 use aerowall_core::weather::{
     LiveWeatherReading, ResolvedWeatherParams, map_location_cache_to_params, map_wmo_to_params,
@@ -36,6 +37,10 @@ pub struct EngineState {
     pub live_widgets: Vec<WidgetLayout>,
     /// Monotonic revision incremented on any widget layout hot-reload.
     pub widget_revision: u64,
+    /// Auto-Pause process whitelist loaded from SQLite (`autopause_whitelist`).
+    pub whitelist: Vec<AutoPauseWhitelistEntry>,
+    /// Whether currently in `EditPreview` mode (immune to fullscreen Auto-Pause).
+    pub in_edit_preview: bool,
     /// Whether explicitly paused by user (`SetPaused(true)`).
     pub paused_by_user: bool,
     /// Whether automatically paused by fullscreen/maximized watchdog.
@@ -62,6 +67,7 @@ impl EngineState {
         let storage = Storage::open(&db_path)?;
         let (settings, bundle) = load_active_bundle(&storage)?;
         let cached_location = storage.get_active_location().ok().flatten();
+        let whitelist = storage.list_whitelist().unwrap_or_default();
         let live_weather = bundle.weather_override.clone();
         let live_widgets = bundle.widgets.clone();
 
@@ -75,6 +81,8 @@ impl EngineState {
             cached_location,
             live_widgets,
             widget_revision: 1,
+            whitelist,
+            in_edit_preview: false,
             paused_by_user: false,
             paused_by_fullscreen: false,
             on_battery: false,
@@ -92,12 +100,14 @@ impl EngineState {
         let storage = Storage::open(&self.db_path)?;
         let (settings, bundle) = load_active_bundle(&storage)?;
         self.cached_location = storage.get_active_location().ok().flatten();
+        self.whitelist = storage.list_whitelist().unwrap_or_default();
         self.settings = settings;
         self.live_weather = bundle.weather_override.clone();
         self.live_widgets.clone_from(&bundle.widgets);
         self.active_bundle = bundle;
         self.last_update_was_slider = false;
         self.preview_thunderstorm = false;
+        self.recompute_runtime_state();
         Ok(())
     }
 
@@ -327,9 +337,10 @@ impl EngineState {
         self.recompute_runtime_state();
     }
 
-    /// Enters `EditPreview` mode.
+    /// Enters `EditPreview` mode (immune to fullscreen Auto-Pause per SRS State Machine).
     pub fn enter_edit_mode(&mut self) {
-        self.runtime_state = EngineRuntimeState::EditPreview;
+        self.in_edit_preview = true;
+        self.recompute_runtime_state();
     }
 
     /// Exits `EditPreview` mode, optionally reloading persisted config from SQLite.
@@ -337,22 +348,88 @@ impl EngineState {
     /// # Errors
     /// Returns an error if `commit_reload` is true and database reload fails.
     pub fn exit_edit_mode(&mut self, commit_reload: bool) -> anyhow::Result<()> {
+        self.in_edit_preview = false;
         if commit_reload {
             self.reload_from_db()?;
+        } else {
+            self.recompute_runtime_state();
         }
-        self.recompute_runtime_state();
         Ok(())
     }
 
-    /// Recomputes active vs paused runtime state.
+    /// Applies updated watchdog flags (`paused_by_fullscreen`, `on_battery`) and recomputes
+    /// `runtime_state`. Returns `true` ONLY when an observable state transition occurred.
+    pub fn apply_watchdog_status(&mut self, paused_by_fullscreen: bool, on_battery: bool) -> bool {
+        let prev = (
+            self.paused_by_fullscreen,
+            self.on_battery,
+            self.runtime_state,
+        );
+        self.paused_by_fullscreen = paused_by_fullscreen;
+        self.on_battery = on_battery;
+        self.recompute_runtime_state();
+        prev != (
+            self.paused_by_fullscreen,
+            self.on_battery,
+            self.runtime_state,
+        )
+    }
+
+    /// Recomputes active vs eco vs paused runtime state while enforcing `EditPreview` immunity.
     pub fn recompute_runtime_state(&mut self) {
-        if self.paused_by_user || self.paused_by_fullscreen {
+        if self.paused_by_user {
+            self.runtime_state = EngineRuntimeState::Paused;
+        } else if self.in_edit_preview {
+            self.runtime_state = EngineRuntimeState::EditPreview;
+        } else if self.paused_by_fullscreen {
             self.runtime_state = EngineRuntimeState::Paused;
         } else if self.on_battery && self.settings.battery_eco_mode {
             self.runtime_state = EngineRuntimeState::EcoMode;
         } else {
             self.runtime_state = EngineRuntimeState::ActiveRender;
         }
+    }
+
+    /// Returns particle density multiplier (`0.60` in `EcoMode` = 40% reduction per `UC-05`, `1.0` otherwise).
+    #[must_use]
+    pub const fn particle_density_scale(&self) -> f32 {
+        match self.runtime_state {
+            EngineRuntimeState::EcoMode => 0.60,
+            _ => 1.0,
+        }
+    }
+
+    /// Lists `(preset_id, preset_name)` pairs from SQLite for the System Tray submenu.
+    #[must_use]
+    pub fn list_preset_summaries(&self) -> Vec<(String, String)> {
+        let Ok(storage) = Storage::open(&self.db_path) else {
+            return vec![(
+                self.active_bundle.preset.preset_id.clone(),
+                self.active_bundle.preset.name.clone(),
+            )];
+        };
+        match storage.list_presets() {
+            Ok(presets) if !presets.is_empty() => {
+                presets.into_iter().map(|p| (p.preset_id, p.name)).collect()
+            }
+            _ => vec![(
+                self.active_bundle.preset.preset_id.clone(),
+                self.active_bundle.preset.name.clone(),
+            )],
+        }
+    }
+
+    /// Persists updated `auto_start` preference to SQLite `user_settings`.
+    ///
+    /// # Errors
+    /// Returns an error if SQLite update fails.
+    pub fn set_auto_start_persisted(&mut self, enabled: bool) -> anyhow::Result<()> {
+        let storage = Storage::open(&self.db_path)?;
+        let mut settings = storage.get_settings()?;
+        settings.auto_start = enabled;
+        storage.update_settings(&settings)?;
+        self.settings.auto_start = enabled;
+        Ok(())
     }
 
     /// Returns `true` when rendering should be completely halted (`0 FPS`, `0%` GPU).

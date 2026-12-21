@@ -12,6 +12,7 @@ use aerowall_win32::shell::{
     AttachedWallpaperState, WallpaperAttachStrategy, inspect_desktop_hierarchy, is_window_valid,
     register_taskbar_created_message, select_strategy,
 };
+use aerowall_win32::startup::{is_startup_enabled, set_startup_enabled};
 use anyhow::Context;
 use chrono::Local;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -29,6 +30,8 @@ use crate::renderer::{
     WeatherTransition, WeatherUniforms, WidgetDataContext, compute_day_progress,
 };
 use crate::state::EngineState;
+use crate::tray::{TrayAction, TrayController, spawn_studio_app};
+use crate::watchdog_worker::WatchdogWorker;
 use crate::weather::{OpenMeteoClient, WeatherSyncWorker};
 
 const SHELL_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(2);
@@ -42,6 +45,8 @@ struct ActiveDesktopSession {
     attached: AttachedWallpaperState,
     ipc_bridge: IpcBridgeHandle,
     weather_worker: Option<WeatherSyncWorker>,
+    watchdog_worker: Option<WatchdogWorker>,
+    tray: Option<TrayController>,
     last_shell_check: Instant,
     last_frame_at: Instant,
     next_frame_at: Instant,
@@ -150,11 +155,59 @@ impl EngineApp {
 
         let weather_wake = weather_worker.as_ref().map(WeatherSyncWorker::wake_handle);
 
+        let watchdog_worker = {
+            let wake_proxy = self.proxy.clone();
+            match WatchdogWorker::start(
+                Arc::clone(&self.state),
+                self.primary_monitor.clone(),
+                move || {
+                    let _ = wake_proxy.send_event(EngineUserEvent::WakeRender);
+                },
+            ) {
+                Ok(worker) => Some(worker),
+                Err(err) => {
+                    warn!("failed to start Auto-Pause watchdog worker: {err}");
+                    None
+                }
+            }
+        };
+        let watchdog_wake = watchdog_worker.as_ref().map(WatchdogWorker::wake_handle);
+
+        let tray = if self.config.no_tray {
+            info!("Process 1 System Tray disabled via --no-tray");
+            None
+        } else {
+            let (paused, presets, active_preset_id, db_auto_start) = match self.state.lock() {
+                Ok(guard) => (
+                    guard.paused_by_user,
+                    guard.list_preset_summaries(),
+                    guard.active_bundle.preset.preset_id.clone(),
+                    guard.settings.auto_start,
+                ),
+                Err(_) => (false, Vec::new(), String::new(), false),
+            };
+            let startup_checked = is_startup_enabled().unwrap_or(db_auto_start);
+            match TrayController::new(
+                self.proxy.clone(),
+                paused,
+                startup_checked,
+                &presets,
+                &active_preset_id,
+            ) {
+                Ok(controller) => Some(controller),
+                Err(err) => {
+                    warn!("failed initializing Process 1 System Tray controller: {err}");
+                    None
+                }
+            }
+        };
+
         let ipc_bridge = IpcBridgeHandle::start(
             &self.config.pipe_name,
             Arc::clone(&self.state),
             self.proxy.clone(),
             weather_wake,
+            watchdog_wake,
         )
         .context("failed to start Named Pipe IPC server")?;
 
@@ -177,6 +230,8 @@ impl EngineApp {
             attached,
             ipc_bridge,
             weather_worker,
+            watchdog_worker,
+            tray,
             last_shell_check: now,
             last_frame_at: now,
             next_frame_at: now,
@@ -205,11 +260,111 @@ impl EngineApp {
     fn cleanup_session(&mut self) {
         if let Some(mut session) = self.session.take() {
             session.ipc_bridge.stop_and_join();
+            if let Some(mut worker) = session.watchdog_worker.take() {
+                worker.stop_and_join();
+            }
             if let Some(mut worker) = session.weather_worker.take() {
                 worker.stop_and_join();
             }
+            if let Some(mut tray) = session.tray.take() {
+                tray.shutdown();
+            }
             if let Err(err) = session.strategy.detach(&session.attached) {
                 warn!("desktop detach reported warning: {err}");
+            }
+        }
+    }
+
+    fn handle_tray_action(&mut self, event_loop: &ActiveEventLoop, action: TrayAction) {
+        match action {
+            TrayAction::OpenStudio => spawn_studio_app(false),
+            TrayAction::EditLayout => spawn_studio_app(true),
+            TrayAction::TogglePause => {
+                let new_paused = match self.state.lock() {
+                    Ok(mut guard) => {
+                        let next = !guard.paused_by_user;
+                        guard.set_user_paused(next);
+                        next
+                    }
+                    Err(_) => return,
+                };
+                if let Some(session) = self.session.as_mut() {
+                    if let Some(ref tray) = session.tray {
+                        tray.sync_pause_label(new_paused);
+                    }
+                    session.next_frame_at = Instant::now();
+                    session.window.request_redraw();
+                }
+                info!(paused = new_paused, "toggled wallpaper pause via tray");
+            }
+            TrayAction::SwitchPreset(preset_id) => {
+                let updated = match self.state.lock() {
+                    Ok(mut guard) => match guard.switch_preset(&preset_id) {
+                        Ok(()) => Some((
+                            guard.list_preset_summaries(),
+                            guard.active_bundle.preset.preset_id.clone(),
+                        )),
+                        Err(err) => {
+                            warn!(%preset_id, "tray preset switch failed: {err}");
+                            None
+                        }
+                    },
+                    Err(_) => None,
+                };
+                if let Some((presets, active_id)) = updated
+                    && let Some(session) = self.session.as_mut()
+                {
+                    if let Some(ref mut tray) = session.tray {
+                        tray.sync_presets(&presets, &active_id);
+                    }
+                    if let Some(ref worker) = session.weather_worker {
+                        worker.wake_handle().wake();
+                    }
+                    session.next_frame_at = Instant::now();
+                    session.window.request_redraw();
+                }
+            }
+            TrayAction::ToggleStartup => {
+                let current_enabled = is_startup_enabled().unwrap_or_else(|_| {
+                    self.state
+                        .lock()
+                        .is_ok_and(|guard| guard.settings.auto_start)
+                });
+                let desired = !current_enabled;
+                match std::env::current_exe() {
+                    Ok(exe_path) => match set_startup_enabled(desired, &exe_path) {
+                        Ok(()) => {
+                            if let Ok(mut guard) = self.state.lock()
+                                && let Err(err) = guard.set_auto_start_persisted(desired)
+                            {
+                                warn!("failed persisting auto_start to SQLite: {err}");
+                            }
+                            if let Some(session) = self.session.as_ref()
+                                && let Some(ref tray) = session.tray
+                            {
+                                tray.sync_startup_checked(desired);
+                            }
+                            info!(
+                                enabled = desired,
+                                "updated HKCU Launch at Windows Startup via tray"
+                            );
+                        }
+                        Err(err) => {
+                            warn!("failed updating HKCU Launch at Startup registry key: {err}");
+                            if let Some(session) = self.session.as_ref()
+                                && let Some(ref tray) = session.tray
+                            {
+                                tray.sync_startup_checked(current_enabled);
+                            }
+                        }
+                    },
+                    Err(err) => {
+                        warn!("failed resolving current_exe for startup toggle: {err}");
+                    }
+                }
+            }
+            TrayAction::Quit => {
+                self.initiate_shutdown(event_loop);
             }
         }
     }
@@ -283,9 +438,17 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
         match event {
             EngineUserEvent::WakeRender => {
                 if let Some(session) = self.session.as_mut() {
+                    if let Ok(guard) = self.state.lock()
+                        && let Some(ref tray) = session.tray
+                    {
+                        tray.sync_pause_label(guard.paused_by_user);
+                    }
                     session.next_frame_at = Instant::now();
                     session.window.request_redraw();
                 }
+            }
+            EngineUserEvent::TrayAction(action) => {
+                self.handle_tray_action(event_loop, action);
             }
             EngineUserEvent::Shutdown => {
                 self.initiate_shutdown(event_loop);
@@ -326,6 +489,7 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
             WindowEvent::RedrawRequested => {
                 let (
                     paused,
+                    particle_density_scale,
                     weather,
                     is_slider,
                     override_hours,
@@ -343,6 +507,7 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
                         let (temp, city) = guard.active_temperature_and_city();
                         (
                             guard.is_paused(),
+                            guard.particle_density_scale(),
                             guard.effective_weather_params(),
                             guard.last_update_was_slider,
                             guard.time_override_hours,
@@ -408,6 +573,7 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
 
                 match session.renderer.render(
                     &uniforms,
+                    particle_density_scale,
                     &widgets,
                     &widget_ctx,
                     &session.monitor_rect,

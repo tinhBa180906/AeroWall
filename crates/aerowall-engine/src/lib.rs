@@ -8,4 +8,6 @@ pub mod ipc_bridge;
 pub mod logging;
 pub mod renderer;
 pub mod state;
+pub mod tray;
+pub mod watchdog_worker;
 pub mod weather;
