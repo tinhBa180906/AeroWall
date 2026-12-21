@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added — Phase 2 Milestone (`TASK-2.2`)
+- Upgraded `aerowall-win32::memory` (`ProcessMemoryMetrics`, `query_current_process_memory`) to report both `WorkingSetSize` and `PrivateUsage` via `PROCESS_MEMORY_COUNTERS_EX`.
+- Implemented `aerowall-engine::renderer::transition` (`WeatherTransition` cubic smoothstep: `2.5s` for weather/preset updates, `0.08s` for live override sliders, `dt` clamped to `0.25s`).
+- Implemented `aerowall-engine::renderer::background` (`CUSTOM_BG` PNG/JPEG/WebP decoder with `8192x8192` guard, safe fallback, and `Fill`/`Fit`/`Center` UV math).
+- Upgraded `wgpu` renderer to single-pass two-pipeline architecture (`atmosphere.wgsl` with 4-octave FBM clouds, fog, storm flash, `MINIMAL_ATMOSPHERE`/`PIXEL_ART`/`CUSTOM_BG` + `particles.wgsl` with `2,400` stateless GPU-instanced rain/snow particles), `MemoryHints::MemoryUsage`, and `desired_maximum_frame_latency = 1`.
+- Added `--weather-preview` / `--art-style-preview` CLI flags, renderer component tests, `ADR-010`, and updated `TD-01` release memory benchmarks.
+
 ### Added — Phase 2 (`TASK-2.1`)
 - Implemented `aerowall-core::weather` (`#![forbid(unsafe_code)]`, zero HTTP deps): full WMO (`0..=99`) -> `ResolvedWeatherParams` mapping, real sunrise/sunset `compute_solar_day_progress`, Geocoding query validation (`>= 2` chars, `400 ms` debounce), and exponential backoff (`60s -> 300s -> 900s`).
 - Implemented `aerowall-engine::weather::client` (`OpenMeteoClient` using `reqwest::blocking` + `rustls-tls`, HTTPS-only production enforcement, TLS 1.2+, `10s` timeout).

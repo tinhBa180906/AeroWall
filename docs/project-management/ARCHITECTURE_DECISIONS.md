@@ -69,3 +69,15 @@
   - Implement `OpenMeteoClient` inside `aerowall-engine::weather::client` using `reqwest::blocking` + `rustls-tls` (`https_only(true)` in production, `TLS 1.2+`, `10s` timeout).
   - Run `WeatherSyncWorker` on a single dedicated OS thread using `Mutex + Condvar` waits so `ReloadConfig` and `Shutdown` wake instantaneously (`< 500 ms` shutdown) with zero polling overhead.
 - **Consequences:** Minimal memory footprint, 100% offline-testable via local `127.0.0.1` mock servers, and seamless fallback between live weather, 6-hour SQLite `location_cache`, and manual `WeatherMode::Override` sliders.
+
+## ADR-010: Single-Pass Two-Pipeline Stateless GPU Weather Renderer & Dual-Speed Interpolation (`TASK-2.2`)
+- **Status:** Accepted
+- **Context:** Rendering animated multi-octave FBM clouds, `>= 2,000` rain/snow particles at 60 FPS, `MINIMAL_ATMOSPHERE`/`PIXEL_ART`/`CUSTOM_BG` art styles, and smooth transitions (`FR-WEATHER-03/04`, `FR-RENDER-01..03`) must stay under `< 1.5%` CPU and avoid DX12 FXC shader translation failures or per-frame allocations.
+- **Decision:**
+  - Execute two `wgpu` pipelines inside a **single render pass** (zero intermediate render-target copies):
+    1. `atmosphere.wgsl`: full-screen triangle rendering 4-phase sky + 4-octave FBM clouds + fog + storm flash + `CUSTOM_BG` (`Fill`/`Fit`/`Center`, always backed by a `1x1` fallback texture so BindGroup layout never mutates) + `PIXEL_ART` grid/palette quantization.
+    2. `particles.wgsl`: `2,400` stateless GPU-instanced rain/snow particles driven from a static `ParticleSeed` vertex buffer uploaded once at startup (`0` per-frame CPU simulation, `0` per-frame particle buffer uploads, skipped completely when precipitation `< 0.005`).
+  - Use WGSL `struct` returns exclusively (avoiding Naga->DX12 FXC fixed-array return issues).
+  - Apply `WeatherTransition` cubic smoothstep over `2.5s` for real-time/preset updates and `0.08s` (`80 ms`) for live sliders with `dt` clamped to `0.25s`.
+  - Configure `MemoryHints::MemoryUsage` and `desired_maximum_frame_latency = 1`, instrumented with `PROCESS_MEMORY_COUNTERS_EX` (`WorkingSetSize` + `PrivateUsage`).
+- **Consequences:** Smooth 60 FPS weather effects with zero CPU particle overhead, safe fallback for missing/corrupt `CUSTOM_BG` files, and clear visibility into DX12 private vs working-set memory (`TD-01`).
