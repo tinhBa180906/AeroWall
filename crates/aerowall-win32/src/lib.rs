@@ -1,8 +1,11 @@
 //! Isolated Windows platform integration crate for `AeroWall`.
 //!
-//! Phase 0 foundation stub — contains no Win32 FFI hooks or business logic yet.
-//! All `unsafe` Win32/COM/FFI operations in subsequent phases must be strictly
-//! encapsulated in this crate with explicit `// SAFETY:` invariant comments.
+//! All `unsafe` Win32/COM/FFI operations are strictly encapsulated inside this
+//! crate with explicit `// SAFETY:` invariant comments and RAII wrappers.
+
+pub mod error;
+pub mod handle;
+pub mod ipc;
 
 /// Returns `true` when compiled for a Windows target.
 #[must_use]
