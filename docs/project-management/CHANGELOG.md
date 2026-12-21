@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added — Phase 1 (`TASK-1.3`)
+- Implemented `aerowall-win32::os_version` (`WindowsVersion`, `query_windows_version` via `ntdll!RtlGetVersion`, `is_24h2_or_newer`).
+- Implemented `aerowall-win32::single_instance` (`SingleInstanceGuard`, `Global\AeroWall_SingleInstance_Mutex` with `Local\` fallback only on `ERROR_ACCESS_DENIED`).
+- Implemented `aerowall-win32::display` (`PixelRect`, `MonitorInfo`, `enumerate_monitors` with `MDT_EFFECTIVE_DPI`, `virtual_desktop_bounds`, `MonitorRect`/`MonitorProfile` conversions).
+- Implemented `aerowall-win32::shell` (`DesktopHierarchy`, `inspect_desktop_hierarchy`, `spawn_workerw_via_progman`, `LegacyWorkerWStrategy`, `Win11_24H2RaisedDesktopStrategy`, `select_strategy`, `refresh_windows_desktop_wallpaper`, `register_taskbar_created_message`, `is_window_valid`).
+- Added `ADR-007` and guarded live Windows 24H2+ shell/display integration tests.
+
 ### Added — Phase 1 (`TASK-1.2`)
 - Implemented `aerowall-core::ipc` versioned IPC contract (`IPC_PROTOCOL_VERSION = 1`, `DEFAULT_PIPE_NAME`, `MAX_IPC_FRAME_BYTES = 1 MiB`), `EngineRuntimeState`, `EngineStatusSnapshot`, `IpcRequest`/`IpcResponse` envelopes, and length-prefixed framing (`encode_frame`, `decode_frame_from_reader`, `validate_request_envelope`).
 - Implemented `aerowall-win32::error` (`Win32Error`) and RAII handle/memory wrappers (`OwnedHandle`, `LocalAllocGuard`).

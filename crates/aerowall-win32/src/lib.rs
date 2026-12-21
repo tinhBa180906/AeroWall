@@ -3,9 +3,13 @@
 //! All `unsafe` Win32/COM/FFI operations are strictly encapsulated inside this
 //! crate with explicit `// SAFETY:` invariant comments and RAII wrappers.
 
+pub mod display;
 pub mod error;
 pub mod handle;
 pub mod ipc;
+pub mod os_version;
+pub mod shell;
+pub mod single_instance;
 
 /// Returns `true` when compiled for a Windows target.
 #[must_use]

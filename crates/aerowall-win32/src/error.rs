@@ -37,6 +37,14 @@ pub enum Win32Error {
     #[error("Named Pipe peer disconnected")]
     Disconnected,
 
+    /// Windows desktop shell (`Progman`/`WorkerW`/`SHELLDLL_DefView`) inspection or attachment failed.
+    #[error("desktop shell error: {0}")]
+    ShellHierarchy(String),
+
+    /// Multi-monitor or per-monitor DPI enumeration failed.
+    #[error("display enumeration error: {0}")]
+    DisplayEnumeration(String),
+
     /// Standard I/O error.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),

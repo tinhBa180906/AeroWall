@@ -4,10 +4,10 @@ Baseline: `docs/SRS.md` (SRS v1.1).
 
 | Req ID | Description | Use Case (UC) | Target Crate(s) | Planned Test ID(s) |
 | :--- | :--- | :--- | :--- | :--- |
-| `FR-SHELL-01` | `Progman`/`WorkerW` Strategy Pattern (Win10 + Win11 24H2+) | `UC-SHELL-01` | `aerowall-win32` | `UT-WIN32-01`, `IT-SHELL-01` |
-| `FR-SHELL-02` | `TaskbarCreated` auto-reattach (`< 3 s`) | `UC-SHELL-02` | `aerowall-win32`, `aerowall-engine` | `IT-SHELL-02` |
-| `FR-SHELL-03` | Multi-Monitor (`INDEPENDENT`, `CLONE`, `SPAN`) + mixed DPI | `UC-SHELL-03` | `aerowall-win32`, `aerowall-engine` | `IT-SHELL-03` |
-| `FR-SHELL-04` | Restore prior static Windows wallpaper on clean exit | `UC-SHELL-04` | `aerowall-win32` | `IT-SHELL-04` |
+| `FR-SHELL-01` | `Progman`/`WorkerW` Strategy Pattern (Win10 + Win11 24H2+) | `UC-SHELL-01` | `aerowall-win32` | `shell_and_display::select_strategy_*`, `live_desktop_inspection_taskbar_msg_and_guarded_attach_detach` (Implemented) |
+| `FR-SHELL-02` | `TaskbarCreated` auto-reattach (`< 3 s`) | `UC-SHELL-02` | `aerowall-win32`, `aerowall-engine` | `shell_and_display::live_desktop_inspection_taskbar_msg_and_guarded_attach_detach` (Registered), `IT-SHELL-02` |
+| `FR-SHELL-03` | Multi-Monitor (`INDEPENDENT`, `CLONE`, `SPAN`) + mixed DPI | `UC-SHELL-03` | `aerowall-win32`, `aerowall-engine` | `shell_and_display::enumerate_monitors_returns_valid_geometry_dpi_and_core_conversions` (Implemented), `IT-SHELL-03` |
+| `FR-SHELL-04` | Restore prior static Windows wallpaper on clean exit | `UC-SHELL-04` | `aerowall-win32` | `shell_and_display::live_desktop_inspection_taskbar_msg_and_guarded_attach_detach` (Implemented) |
 | `FR-WEATHER-01` | Open-Meteo Forecast + Geocoding (400 ms debounce, min 2 chars) | `UC-WEATHER-01` | `aerowall-core`, `aerowall-engine` | `UT-WEATHER-01`, `IT-WEATHER-01` |
 | `FR-WEATHER-02` | Dynamic Sunrise/Sunset sky cycle + Preview Time of Day | `UC-WEATHER-02` | `aerowall-core`, `aerowall-engine`, `aerowall-studio` | `UT-WEATHER-02`, `IT-RENDER-02` |
 | `FR-WEATHER-03` | Manual Weather Override sliders (`< 100 ms` response) | `UC-WEATHER-03` | `aerowall-studio`, `aerowall-engine`, `aerowall-win32` | `named_pipe_ipc::named_pipe_loopback_round_trip_latency_and_clean_shutdown` (Implemented), `PT-LAT-01` |

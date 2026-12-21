@@ -40,3 +40,13 @@
   - Secure `CreateNamedPipeW` in `aerowall-win32::ipc` with `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, and a protected Current-User SDDL DACL (`D:P(A;;GA;;;<USER_SID>)`) built dynamically from the current process token.
   - Use `FILE_FLAG_OVERLAPPED` with RAII `OwnedHandle` / `LocalAllocGuard` wrappers and a manual-reset stop event (`WaitForMultipleObjects`) for instant, leak-free shutdown.
 - **Consequences:** Sub-millisecond local loopback latency (`<< 50 ms` NFR budget), zero UAC elevation, strong local security boundary, and clean cancellation on engine exit.
+
+## ADR-007: Unshimmed `RtlGetVersion`, Dynamic `Progman` Inspection & 24H2+ Wallpaper Strategy Pattern (`TASK-1.3`, RISK-01 / TR-01)
+- **Status:** Accepted
+- **Context:** Windows 11 24H2 (Build `26100+`) introduced the Raised Desktop architecture where `Progman` carries `WS_EX_NOREDIRECTIONBITMAP` and hosts both `SHELLDLL_DefView` and a child `WorkerW`, breaking legacy sibling `WorkerW` parenting. Additionally, Registry `ProductName` strings can report `"Windows 10"` on 24H2 builds (e.g. LTSC 2024 Build `26100`).
+- **Decision:**
+  - Query unshimmed OS build numbers dynamically via `ntdll.dll!RtlGetVersion` (`build >= 26100`).
+  - Inspect live `Progman` (`WS_EX_NOREDIRECTIONBITMAP`), `SHELLDLL_DefView`, raised child `WorkerW`, and legacy sibling `WorkerW` after sending `0x052C` via `SendMessageTimeoutW` (`1000 ms`).
+  - Route attachment through `WallpaperAttachStrategy`: `Win11_24H2RaisedDesktopStrategy` (parent to `Progman`, Z-order directly behind `SHELLDLL_DefView`) vs `LegacyWorkerWStrategy` (parent to sibling `WorkerW`).
+  - Enforce `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` (`EC-01`), register `"TaskbarCreated"` (`FR-SHELL-02`), and refresh static Windows wallpaper via `SPI_GETDESKWALLPAPER` / `SPI_SETDESKWALLPAPER` (`SPIF_SENDCHANGE`, `RedrawWindow` fallback) on detach (`FR-SHELL-04`).
+- **Consequences:** Reliable wallpaper attachment on both Windows 10/11 legacy and Windows 11 24H2+ without UAC elevation or global hooks, and zero residual desktop frame artifacts on exit.
