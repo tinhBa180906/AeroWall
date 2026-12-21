@@ -7,6 +7,7 @@ pub mod display;
 pub mod error;
 pub mod handle;
 pub mod ipc;
+pub mod memory;
 pub mod os_version;
 pub mod shell;
 pub mod single_instance;

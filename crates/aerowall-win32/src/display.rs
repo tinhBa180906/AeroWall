@@ -5,6 +5,24 @@ use aerowall_core::models::MonitorProfile;
 
 use crate::error::Win32Result;
 
+/// Enables Per-Monitor V2 DPI awareness for the current process so Windows returns
+/// native physical monitor bounds and DPI scaling instead of DPI-virtualized metrics.
+///
+/// Returns `true` if `SetProcessDpiAwarenessContext` succeeded, or `false` if already
+/// configured by the OS/manifest or unsupported.
+#[cfg(windows)]
+#[must_use]
+pub fn enable_per_monitor_dpi_awareness() -> bool {
+    use windows::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    };
+
+    // SAFETY: `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2` is a predefined static
+    // pseudo-handle constant; calling `SetProcessDpiAwarenessContext` at startup is safe
+    // and returns an error if awareness was already set.
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.is_ok()
+}
+
 /// Physical screen-space pixel rectangle (`[left, right) x [top, bottom)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PixelRect {
