@@ -1,0 +1,45 @@
+# =============================================================================
+# AeroWall — .gitignore (Rust + Windows + SQLite + Local-First Workspace)
+# NOTE: Cargo.lock is intentionally KEPT tracked (binary application workspace).
+# =============================================================================
+
+# Rust build artifacts & debug symbols
+/target/
+**/*.rs.bk
+*.pdb
+
+# Installers & compiled local binaries
+*.msi
+*.exe
+
+# Local SQLite databases & WAL/SHM files
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Logs & runtime outputs
+*.log
+logs/
+
+# Secrets & environment files
+.env
+.env.*
+!.env.example
+
+# IDE & editor files
+.idea/
+.vs/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
+*~
+
+# OS metadata
+Thumbs.db
+Desktop.ini
+.DS_Store
+ehthumbs.db
