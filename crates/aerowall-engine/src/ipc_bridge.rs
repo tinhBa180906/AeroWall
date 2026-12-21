@@ -10,6 +10,7 @@ use tracing::{info, warn};
 use winit::event_loop::EventLoopProxy;
 
 use crate::state::EngineState;
+use crate::weather::WeatherWakeHandle;
 
 /// Custom events sent from background IPC / Ctrl+C / smoke-timer threads to `winit`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +39,7 @@ impl IpcBridgeHandle {
         pipe_name: &str,
         state: Arc<Mutex<EngineState>>,
         proxy: EventLoopProxy<EngineUserEvent>,
+        weather_wake: Option<WeatherWakeHandle>,
     ) -> anyhow::Result<Self> {
         let server = Arc::new(NamedPipeServer::bind(pipe_name)?);
         let shutdown_flag = Arc::new(AtomicBool::new(false));
@@ -48,9 +50,9 @@ impl IpcBridgeHandle {
         let worker = thread::Builder::new()
             .name("aerowall-ipc-server".to_owned())
             .spawn(move || {
-                if let Err(err) = server_bg
-                    .serve_until_stopped(&flag_bg, |req| handle_ipc_request(&state, &proxy, req))
-                {
+                if let Err(err) = server_bg.serve_until_stopped(&flag_bg, |req| {
+                    handle_ipc_request(&state, &proxy, weather_wake.as_ref(), req)
+                }) {
                     warn!("IPC server loop exited with error: {err}");
                 }
             })?;
@@ -82,6 +84,7 @@ impl Drop for IpcBridgeHandle {
 fn handle_ipc_request(
     state_lock: &Arc<Mutex<EngineState>>,
     proxy: &EventLoopProxy<EngineUserEvent>,
+    weather_wake: Option<&WeatherWakeHandle>,
     request: IpcRequest,
 ) -> IpcResponse {
     match request {
@@ -110,6 +113,9 @@ fn handle_ipc_request(
                     code: IpcErrorCode::Internal,
                     message: format!("failed reloading config: {err}"),
                 };
+            }
+            if let Some(wake) = weather_wake {
+                wake.wake();
             }
             let _ = proxy.send_event(EngineUserEvent::WakeRender);
             IpcResponse::Ack
@@ -145,6 +151,9 @@ fn handle_ipc_request(
             };
             match guard.switch_preset(&preset_id) {
                 Ok(()) => {
+                    if let Some(wake) = weather_wake {
+                        wake.wake();
+                    }
                     let _ = proxy.send_event(EngineUserEvent::WakeRender);
                     IpcResponse::Ack
                 }

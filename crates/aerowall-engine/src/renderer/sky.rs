@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use aerowall_core::models::WeatherOverride;
+use aerowall_core::weather::{ResolvedWeatherParams, compute_solar_day_progress};
 use anyhow::{Context, bail};
 use bytemuck::{Pod, Zeroable};
 use chrono::{Local, Timelike};
@@ -28,16 +28,17 @@ pub struct SkyUniforms {
     /// Surface physical resolution `[width, height]`.
     pub resolution: [f32; 2],
     /// 16-byte alignment padding.
-    pub _pad: [f32; 2],
+    _pad: [f32; 2],
 }
 
 impl SkyUniforms {
-    /// Builds [`SkyUniforms`] from monotonic time, weather override, day progress, and resolution.
+    /// Builds [`SkyUniforms`] from monotonic time, unified [`ResolvedWeatherParams`],
+    /// day progress, and physical surface resolution.
     #[must_use]
     pub fn build(
         time_seconds: f32,
         day_progress: f32,
-        weather: &WeatherOverride,
+        weather: &ResolvedWeatherParams,
         width: u32,
         height: u32,
     ) -> Self {
@@ -57,16 +58,21 @@ impl SkyUniforms {
 }
 
 /// Computes normalized local time-of-day progress in `[0.0, 1.0)` from system clock
-/// or an explicit `--time-override-hours` value.
+/// (anchored to real `sunrise`/`sunset` when available) or `--time-override-hours`.
 #[must_use]
-pub fn compute_day_progress(override_hours: Option<f32>) -> f32 {
+pub fn compute_day_progress(
+    override_hours: Option<f32>,
+    sunrise_minutes: Option<f32>,
+    sunset_minutes: Option<f32>,
+) -> f32 {
     if let Some(hours) = override_hours {
         return (hours.rem_euclid(24.0)) / 24.0;
     }
     let now = Local::now();
     #[allow(clippy::cast_precision_loss)]
-    let secs = (now.num_seconds_from_midnight() as f32) + (now.nanosecond() as f32) * 1e-9;
-    (secs / 86_400.0).rem_euclid(1.0)
+    let local_minutes =
+        (now.num_seconds_from_midnight() as f32 + now.nanosecond() as f32 * 1e-9) / 60.0;
+    compute_solar_day_progress(local_minutes, sunrise_minutes, sunset_minutes)
 }
 
 /// Parses `#RRGGBB` into linear-space RGB `[0.0..=1.0]` for sRGB render targets.
@@ -160,7 +166,7 @@ impl SkyRenderer {
         });
 
         let initial_uniforms =
-            SkyUniforms::build(0.0, 0.5, &WeatherOverride::default(), width, height);
+            SkyUniforms::build(0.0, 0.5, &ResolvedWeatherParams::default(), width, height);
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("aerowall-sky-uniforms"),
             size: std::mem::size_of::<SkyUniforms>() as u64,

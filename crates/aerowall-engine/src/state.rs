@@ -5,7 +5,11 @@ use std::path::PathBuf;
 use aerowall_core::db::Storage;
 use aerowall_core::ipc::{EngineRuntimeState, EngineStatusSnapshot};
 use aerowall_core::models::{
-    PresetBundle, UserSettings, WeatherMode, WeatherOverride, WidgetLayout,
+    LocationCache, PresetBundle, UserSettings, WeatherMode, WeatherOverride, WidgetLayout,
+};
+use aerowall_core::weather::{
+    LiveWeatherReading, ResolvedWeatherParams, map_location_cache_to_params, map_wmo_to_params,
+    parse_sun_time_minutes,
 };
 
 /// Live mutable state shared between the render loop and the Named Pipe IPC server.
@@ -19,8 +23,12 @@ pub struct EngineState {
     pub settings: UserSettings,
     /// Currently loaded preset aggregate.
     pub active_bundle: PresetBundle,
-    /// Active live weather override (updated immediately by IPC sliders).
+    /// Active live manual weather override (updated immediately by IPC sliders).
     pub live_weather: WeatherOverride,
+    /// Latest live weather snapshot fetched from Open-Meteo (`WeatherMode::Realtime`).
+    pub live_weather_reading: Option<LiveWeatherReading>,
+    /// Cached SQLite `LocationCache` row for offline fallback and sunrise/sunset times.
+    pub cached_location: Option<LocationCache>,
     /// Cached live widget layout updates received via IPC (rendered in Phase 3).
     pub live_widgets: Vec<WidgetLayout>,
     /// Whether explicitly paused by user (`SetPaused(true)`).
@@ -44,6 +52,7 @@ impl EngineState {
     ) -> anyhow::Result<Self> {
         let storage = Storage::open(&db_path)?;
         let (settings, bundle) = load_active_bundle(&storage)?;
+        let cached_location = storage.get_active_location().ok().flatten();
         let live_weather = bundle.weather_override.clone();
         let live_widgets = bundle.widgets.clone();
 
@@ -53,6 +62,8 @@ impl EngineState {
             settings,
             active_bundle: bundle,
             live_weather,
+            live_weather_reading: None,
+            cached_location,
             live_widgets,
             paused_by_user: false,
             paused_by_fullscreen: false,
@@ -68,6 +79,7 @@ impl EngineState {
     pub fn reload_from_db(&mut self) -> anyhow::Result<()> {
         let storage = Storage::open(&self.db_path)?;
         let (settings, bundle) = load_active_bundle(&storage)?;
+        self.cached_location = storage.get_active_location().ok().flatten();
         self.settings = settings;
         self.live_weather = bundle.weather_override.clone();
         self.live_widgets.clone_from(&bundle.widgets);
@@ -93,10 +105,67 @@ impl EngineState {
         Ok(())
     }
 
-    /// Applies an immediate live weather override without blocking the render loop.
+    /// Applies an immediate live manual weather override without blocking the render loop.
     pub fn apply_live_weather(&mut self, override_cfg: WeatherOverride) {
         self.live_weather = override_cfg;
         self.active_bundle.preset.weather_mode = WeatherMode::Override;
+    }
+
+    /// Updates live Open-Meteo weather snapshot and optional persisted `LocationCache`.
+    pub fn apply_live_weather_reading(
+        &mut self,
+        reading: LiveWeatherReading,
+        updated_cache: Option<LocationCache>,
+    ) {
+        self.live_weather_reading = Some(reading);
+        if let Some(cache) = updated_cache {
+            self.cached_location = Some(cache);
+        }
+    }
+
+    /// Applies an offline fresh `LocationCache` snapshot for immediate rendering.
+    pub fn apply_cached_location(&mut self, cache: LocationCache) {
+        self.cached_location = Some(cache);
+    }
+
+    /// Resolves unified renderer-ready atmospheric parameters for the active preset mode:
+    /// - `WeatherMode::Override` -> `ResolvedWeatherParams::from_override(&self.live_weather)`
+    /// - `WeatherMode::Realtime` -> mapped live Open-Meteo reading, or fresh cached location,
+    ///   or safe default clear-sky parameters if no location is configured yet.
+    #[must_use]
+    pub fn effective_weather_params(&self) -> ResolvedWeatherParams {
+        match self.active_bundle.preset.weather_mode {
+            WeatherMode::Override => ResolvedWeatherParams::from_override(&self.live_weather),
+            WeatherMode::Realtime => {
+                if let Some(ref reading) = self.live_weather_reading {
+                    map_wmo_to_params(reading)
+                } else if let Some(ref cache) = self.cached_location {
+                    map_location_cache_to_params(cache)
+                } else {
+                    ResolvedWeatherParams::default()
+                }
+            }
+        }
+    }
+
+    /// Returns parsed `(sunrise_minutes, sunset_minutes)` from the latest live reading
+    /// or cached location for solar day-progress mapping (`FR-WEATHER-02`).
+    #[must_use]
+    pub fn active_sunrise_sunset_minutes(&self) -> (Option<f32>, Option<f32>) {
+        if let Some(ref reading) = self.live_weather_reading {
+            let sr = parse_sun_time_minutes(&reading.sunrise);
+            let ss = parse_sun_time_minutes(&reading.sunset);
+            if sr.is_some() && ss.is_some() {
+                return (sr, ss);
+            }
+        }
+        if let Some(ref cache) = self.cached_location {
+            return (
+                parse_sun_time_minutes(&cache.sunrise),
+                parse_sun_time_minutes(&cache.sunset),
+            );
+        }
+        (None, None)
     }
 
     /// Updates or inserts a live widget layout in memory.

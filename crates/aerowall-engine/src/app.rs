@@ -24,6 +24,7 @@ use crate::config::EngineConfig;
 use crate::ipc_bridge::{EngineUserEvent, IpcBridgeHandle};
 use crate::renderer::{SkyRenderer, SkyUniforms, compute_day_progress};
 use crate::state::EngineState;
+use crate::weather::{OpenMeteoClient, WeatherSyncWorker};
 
 const SHELL_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -33,6 +34,7 @@ struct ActiveDesktopSession {
     strategy: Box<dyn WallpaperAttachStrategy>,
     attached: AttachedWallpaperState,
     ipc_bridge: IpcBridgeHandle,
+    weather_worker: Option<WeatherSyncWorker>,
     last_shell_check: Instant,
     next_frame_at: Instant,
 }
@@ -104,10 +106,32 @@ impl EngineApp {
             guard.recompute_runtime_state();
         }
 
+        let weather_worker = match OpenMeteoClient::new() {
+            Ok(client) => {
+                let wake_proxy = self.proxy.clone();
+                match WeatherSyncWorker::start(client, Arc::clone(&self.state), move || {
+                    let _ = wake_proxy.send_event(EngineUserEvent::WakeRender);
+                }) {
+                    Ok(worker) => Some(worker),
+                    Err(err) => {
+                        warn!("failed to start background weather sync worker: {err}");
+                        None
+                    }
+                }
+            }
+            Err(err) => {
+                warn!("failed to initialize Open-Meteo HTTPS client: {err}");
+                None
+            }
+        };
+
+        let weather_wake = weather_worker.as_ref().map(WeatherSyncWorker::wake_handle);
+
         let ipc_bridge = IpcBridgeHandle::start(
             &self.config.pipe_name,
             Arc::clone(&self.state),
             self.proxy.clone(),
+            weather_wake,
         )
         .context("failed to start Named Pipe IPC server")?;
 
@@ -126,6 +150,7 @@ impl EngineApp {
             strategy,
             attached,
             ipc_bridge,
+            weather_worker,
             last_shell_check: now,
             next_frame_at: now,
         });
@@ -152,6 +177,9 @@ impl EngineApp {
     fn cleanup_session(&mut self) {
         if let Some(mut session) = self.session.take() {
             session.ipc_bridge.stop_and_join();
+            if let Some(mut worker) = session.weather_worker.take() {
+                worker.stop_and_join();
+            }
             if let Err(err) = session.strategy.detach(&session.attached) {
                 warn!("desktop detach reported warning: {err}");
             }
@@ -253,14 +281,20 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let (paused, weather, override_hours) = match self.state.lock() {
-                    Ok(guard) => (
-                        guard.is_paused(),
-                        guard.live_weather.clone(),
-                        guard.time_override_hours,
-                    ),
-                    Err(_) => return,
-                };
+                let (paused, weather, override_hours, sunrise_min, sunset_min) =
+                    match self.state.lock() {
+                        Ok(guard) => {
+                            let (sr, ss) = guard.active_sunrise_sunset_minutes();
+                            (
+                                guard.is_paused(),
+                                guard.effective_weather_params(),
+                                guard.time_override_hours,
+                                sr,
+                                ss,
+                            )
+                        }
+                        Err(_) => return,
+                    };
 
                 if paused {
                     return;
@@ -273,7 +307,7 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
                 let (w, h) = session.renderer.size();
                 let uniforms = SkyUniforms::build(
                     self.start_time.elapsed().as_secs_f32(),
-                    compute_day_progress(override_hours),
+                    compute_day_progress(override_hours, sunrise_min, sunset_min),
                     &weather,
                     w,
                     h,
