@@ -100,3 +100,12 @@
   - Run a Condvar-driven `WatchdogWorker` (`500 ms` cadence) in `aerowall-engine` that wakes `winit` ONLY on `(paused_by_fullscreen, on_battery, runtime_state)` transitions so `ControlFlow::Wait` stays idle (`0 FPS` / `0% GPU`) while paused.
   - Host `TrayController` (`tray-icon 0.19` / `muda 0.15`) directly on the `aerowall-engine` UI thread with a procedurally generated 32×32 RGBA8 icon, dynamic `Switch Preset` submenu, HKCU startup checkbox, sibling `aerowall-studio.exe` spawner, and explicit `TrayIcon` drop on shutdown.
 - **Consequences:** Zero UAC elevation, zero low-level input hooks, ~`0–1 MB` RAM overhead (`141.31–143.07 MB` WS / `132.29–133.22 MB` Private in `--release`), and deterministic clean shutdown with zero ghost tray icons.
+
+## ADR-013: Process 2 `aerowall-studio` (`eframe`/`egui` `glow`), Headless Controller, Coalescing IPC & 400ms Geocoding (`TASK-4.1`)
+- **Status:** Accepted
+- **Context:** `GAP-01` requires Process 2 (`aerowall-studio.exe`) to run strictly on demand and release 100% of UI RAM when closed. `RISK-03` requires Basic vs Advanced control layering, `GAP-07` mandates a `400 ms` Geocoding debounce with `>= 2` Unicode chars, `NFR-USE-01` requires low-contrast warnings, and `NFR-PERF-03` requires `< 50 ms` live slider updates without stalling the UI thread or duplicating `wgpu` major versions in `Cargo.lock`.
+- **Decision:**
+  - Use `eframe 0.31` / `egui 0.31` with the lightweight `glow` (OpenGL) backend (`default-features = false`, `features = ["default_fonts", "glow"]`) + native Win32 `rfd 0.15` file dialogs, avoiding duplicate `wgpu` crates and WebView2/Chromium bloat.
+  - Decouple all persistence, Preset CRUD, `.awpreset`/TOML/Base64 codec, Whitelist CRUD, HKCU startup, and WCAG 2.1 contrast math into a headless-testable `StudioController` with `300 ms` debounced SQLite WAL saves (flushed immediately on `eframe::App::on_exit`).
+  - Run `StudioIpcClient` (`NamedPipeClient`, `500 ms` timeout, coalesced latest-value slider outbox) and `GeocodingWorker` (`reqwest::blocking` + `rustls` TLS 1.2+, `400 ms` `GeocodingDebouncer`) on dedicated Condvar threads, and load Windows `segoeui.ttf` into `egui::FontDefinitions` for crisp Vietnamese Unicode rendering.
+- **Consequences:** `11.17 MB` pure-Rust release binary (`52.18 MB` Private RAM while open, `0 MB` after close), `2.55 ms` coalesced 20-drag IPC burst latency, single `wgpu` version in `Cargo.lock`, and 100% `#![forbid(unsafe_code)]` UI safety.
