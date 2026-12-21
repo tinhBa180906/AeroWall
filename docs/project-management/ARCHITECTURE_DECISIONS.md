@@ -91,3 +91,12 @@
   - Cache shaped `glyphon::Buffer` instances keyed by formatted text + typography signature + `dpi_scale` (zero re-shaping on unchanged frames) and periodically call `TextAtlas::trim()` (`NFR-REL-01`).
   - Format custom `date_format` strings via `std::fmt::Write` with fallback to `"%A, %d %B %Y"` so invalid strftime specifiers never panic.
 - **Consequences:** Crisp HiDPI typography with Drop Shadows, ~`+8.8–11.9 MB` release `PrivateUsage` delta for full Windows system font discovery + glyph atlas, and guaranteed coordinate parity with Studio's Edit Overlay.
+
+## ADR-012: Process 1 System Tray Controller, Condvar Auto-Pause Watchdog & UAC-Free HKCU Startup (`TASK-3.2`)
+- **Status:** Accepted
+- **Context:** `GAP-01` requires the System Tray icon to remain alive 24/7 inside `aerowall-engine` (Process 1) so closing `aerowall-studio` frees 100% UI RAM. `UC-05` / `FR-SYS-03` / `EC-02` require reliable Fullscreen, Borderless Fullscreen (`>= 95%` monitor bounds), Maximized, and Per-Monitor Auto-Pause with Whitelist matching, Battery `EcoMode` (`<= 30 FPS`, `40%` particle reduction), `EditPreview` immunity, and UAC-free Launch at Startup without global hooks (`NFR-SEC-01`).
+- **Decision:**
+  - Isolate read-only Win32 probes (`GetForegroundWindow`, `GetWindowRect`, `PROCESS_QUERY_LIMITED_INFORMATION`, `SHQueryUserNotificationState`, `GetSystemPowerStatus`) and `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` RAII registry management (`OwnedRegKey`) inside `aerowall-win32::{watchdog, startup}`.
+  - Run a Condvar-driven `WatchdogWorker` (`500 ms` cadence) in `aerowall-engine` that wakes `winit` ONLY on `(paused_by_fullscreen, on_battery, runtime_state)` transitions so `ControlFlow::Wait` stays idle (`0 FPS` / `0% GPU`) while paused.
+  - Host `TrayController` (`tray-icon 0.19` / `muda 0.15`) directly on the `aerowall-engine` UI thread with a procedurally generated 32×32 RGBA8 icon, dynamic `Switch Preset` submenu, HKCU startup checkbox, sibling `aerowall-studio.exe` spawner, and explicit `TrayIcon` drop on shutdown.
+- **Consequences:** Zero UAC elevation, zero low-level input hooks, ~`0–1 MB` RAM overhead (`141.31–143.07 MB` WS / `132.29–133.22 MB` Private in `--release`), and deterministic clean shutdown with zero ghost tray icons.
