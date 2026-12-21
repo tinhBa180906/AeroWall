@@ -6,6 +6,30 @@ use aerowall_core::ipc::DEFAULT_PIPE_NAME;
 use aerowall_win32::single_instance::DEFAULT_MUTEX_NAME;
 use anyhow::{Context, bail};
 
+/// Optional non-persisted CLI weather preview preset for testing/demos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeatherPreview {
+    /// Clear sky with zero precipitation.
+    Clear,
+    /// Overcast multi-octave FBM clouds.
+    Cloudy,
+    /// Steady slanted rain (`~1,800` particles).
+    Rain,
+    /// Soft swaying snowfall (`~2,040` particles).
+    Snow,
+    /// Heavy thunderstorm (`2,400` particles + dark clouds + lightning accent).
+    Storm,
+}
+
+/// Optional non-persisted CLI art style override for testing/demos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtStylePreview {
+    /// Smooth `MINIMAL_ATMOSPHERE` rendering.
+    Minimal,
+    /// Retro pixel-quantized `PIXEL_ART` rendering.
+    Pixel,
+}
+
 /// Runtime configuration parsed from CLI flags and `%LOCALAPPDATA%\AeroWall`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EngineConfig {
@@ -17,10 +41,14 @@ pub struct EngineConfig {
     pub pipe_name: String,
     /// Windows Named Mutex path for Single-Instance enforcement.
     pub mutex_name: String,
-    /// Optional time-of-day override in hours (`0.0..24.0`) for deterministic sky testing.
+    /// Optional time-of-day override in hours (`0.0..=24.0`) for deterministic sky testing.
     pub time_override_hours: Option<f32>,
     /// Optional auto-shutdown timer in milliseconds for automated smoke tests.
     pub smoke_exit_after_ms: Option<u64>,
+    /// Optional non-persisted weather preview override (`--weather-preview`).
+    pub weather_preview: Option<WeatherPreview>,
+    /// Optional non-persisted art style preview override (`--art-style-preview`).
+    pub art_style_preview: Option<ArtStylePreview>,
 }
 
 impl EngineConfig {
@@ -54,6 +82,8 @@ impl EngineConfig {
             mutex_name: DEFAULT_MUTEX_NAME.to_owned(),
             time_override_hours: None,
             smoke_exit_after_ms: None,
+            weather_preview: None,
+            art_style_preview: None,
         };
 
         let mut i = 0;
@@ -91,6 +121,29 @@ impl EngineConfig {
                         .parse()
                         .with_context(|| format!("invalid --smoke-exit-after-ms '{val}'"))?;
                     config.smoke_exit_after_ms = Some(ms);
+                }
+                "--weather-preview" => {
+                    let val = next_arg(args, &mut i, "--weather-preview")?;
+                    config.weather_preview = Some(match val.to_ascii_lowercase().as_str() {
+                        "clear" => WeatherPreview::Clear,
+                        "cloudy" => WeatherPreview::Cloudy,
+                        "rain" => WeatherPreview::Rain,
+                        "snow" => WeatherPreview::Snow,
+                        "storm" => WeatherPreview::Storm,
+                        other => bail!(
+                            "invalid --weather-preview '{other}' (expected clear|cloudy|rain|snow|storm)"
+                        ),
+                    });
+                }
+                "--art-style-preview" => {
+                    let val = next_arg(args, &mut i, "--art-style-preview")?;
+                    config.art_style_preview = Some(match val.to_ascii_lowercase().as_str() {
+                        "minimal" => ArtStylePreview::Minimal,
+                        "pixel" => ArtStylePreview::Pixel,
+                        other => {
+                            bail!("invalid --art-style-preview '{other}' (expected minimal|pixel)")
+                        }
+                    });
                 }
                 unknown => {
                     bail!("unrecognized CLI flag: '{unknown}'");

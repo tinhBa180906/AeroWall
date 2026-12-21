@@ -60,9 +60,10 @@ fn main() -> anyhow::Result<()> {
     };
 
     // 4. Open SQLite WAL storage and load active preset state.
-    let engine_state =
+    let mut engine_state =
         EngineState::load_from_db(config.db_path.clone(), config.time_override_hours)
             .context("failed to load initial EngineState from SQLite")?;
+    engine_state.apply_cli_previews(config.weather_preview, config.art_style_preview);
     let shared_state = Arc::new(Mutex::new(engine_state));
 
     // 5. Query unshimmed OS build and native physical monitor layout.
@@ -81,11 +82,14 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use aerowall_core::models::{ArtStyle, BgFitMode};
     use aerowall_core::weather::ResolvedWeatherParams;
-    use aerowall_engine::config::EngineConfig;
+    use aerowall_engine::config::{ArtStylePreview, EngineConfig, WeatherPreview};
     use aerowall_engine::renderer::sky::{
-        SKY_WGSL_SOURCE, SkyUniforms, compute_day_progress, parse_hex_rgb_linear,
+        ATMOSPHERE_WGSL_SOURCE, PARTICLES_WGSL_SOURCE, WeatherUniforms, compute_day_progress,
+        parse_hex_rgb_linear,
     };
+    use aerowall_engine::renderer::transition::InterpolatedWeather;
 
     #[test]
     fn cli_parser_supports_all_smoke_and_override_flags() {
@@ -102,6 +106,10 @@ mod tests {
             "18.5",
             "--smoke-exit-after-ms",
             "5000",
+            "--weather-preview",
+            "storm",
+            "--art-style-preview",
+            "pixel",
         ]
         .iter()
         .map(|s| (*s).to_owned())
@@ -113,13 +121,15 @@ mod tests {
             assert_eq!(parsed.pipe_name, r"\\.\pipe\aerowall_unit_test");
             assert_eq!(parsed.time_override_hours, Some(18.5));
             assert_eq!(parsed.smoke_exit_after_ms, Some(5000));
+            assert_eq!(parsed.weather_preview, Some(WeatherPreview::Storm));
+            assert_eq!(parsed.art_style_preview, Some(ArtStylePreview::Pixel));
         }
     }
 
     #[test]
-    fn sky_uniforms_and_day_progress_are_aligned_and_bounded() {
-        assert_eq!(std::mem::size_of::<SkyUniforms>(), 48);
-        assert_eq!(std::mem::size_of::<SkyUniforms>() % 16, 0);
+    fn weather_uniforms_and_day_progress_are_aligned_and_bounded() {
+        assert_eq!(std::mem::size_of::<WeatherUniforms>(), 80);
+        assert_eq!(std::mem::size_of::<WeatherUniforms>() % 16, 0);
 
         let midnight = compute_day_progress(Some(0.0), None, None);
         let noon = compute_day_progress(Some(12.0), None, None);
@@ -133,15 +143,32 @@ mod tests {
         assert!((white[0] - 1.0).abs() < 1e-5);
         assert!((black[0] - 0.0).abs() < 1e-5);
 
-        let uniforms = SkyUniforms::build(1.5, noon, &ResolvedWeatherParams::default(), 1920, 1080);
+        let weather = InterpolatedWeather::from_resolved(&ResolvedWeatherParams::default());
+        let uniforms = WeatherUniforms::build(
+            1.5,
+            noon,
+            &weather,
+            1920,
+            1080,
+            (1, 1),
+            ArtStyle::MinimalAtmosphere,
+            BgFitMode::Fill,
+            false,
+        );
         assert!((uniforms.resolution[0] - 1920.0).abs() < f32::EPSILON);
         assert!((uniforms.resolution[1] - 1080.0).abs() < f32::EPSILON);
     }
 
     #[test]
-    fn sky_wgsl_shader_contains_required_entry_points_and_uniforms() {
-        assert!(SKY_WGSL_SOURCE.contains("struct SkyUniforms"));
-        assert!(SKY_WGSL_SOURCE.contains("fn vs_main"));
-        assert!(SKY_WGSL_SOURCE.contains("fn fs_main"));
+    fn wgsl_shaders_contain_required_entry_points_and_uniforms() {
+        assert!(ATMOSPHERE_WGSL_SOURCE.contains("struct WeatherUniforms"));
+        assert!(ATMOSPHERE_WGSL_SOURCE.contains("fn fbm_clouds"));
+        assert!(ATMOSPHERE_WGSL_SOURCE.contains("fn vs_main"));
+        assert!(ATMOSPHERE_WGSL_SOURCE.contains("fn fs_main"));
+
+        assert!(PARTICLES_WGSL_SOURCE.contains("struct WeatherUniforms"));
+        assert!(PARTICLES_WGSL_SOURCE.contains("struct ParticleSeed"));
+        assert!(PARTICLES_WGSL_SOURCE.contains("fn vs_main"));
+        assert!(PARTICLES_WGSL_SOURCE.contains("fn fs_main"));
     }
 }
