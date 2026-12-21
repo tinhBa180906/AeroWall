@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aerowall_core::ipc::EngineRuntimeState;
+use aerowall_core::layout::MonitorRect;
 use aerowall_win32::display::MonitorInfo;
 use aerowall_win32::memory::query_current_process_memory;
 use aerowall_win32::os_version::WindowsVersion;
@@ -12,6 +13,7 @@ use aerowall_win32::shell::{
     register_taskbar_created_message, select_strategy,
 };
 use anyhow::Context;
+use chrono::Local;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tracing::{error, info, warn};
 use winit::application::ApplicationHandler;
@@ -24,7 +26,7 @@ use crate::config::EngineConfig;
 use crate::ipc_bridge::{EngineUserEvent, IpcBridgeHandle};
 use crate::renderer::{
     PARTICLE_COUNT, SLIDER_TRANSITION_DURATION_SECS, SkyRenderer, WEATHER_TRANSITION_DURATION_SECS,
-    WeatherTransition, WeatherUniforms, compute_day_progress,
+    WeatherTransition, WeatherUniforms, WidgetDataContext, compute_day_progress,
 };
 use crate::state::EngineState;
 use crate::weather::{OpenMeteoClient, WeatherSyncWorker};
@@ -34,6 +36,7 @@ const SHELL_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 struct ActiveDesktopSession {
     window: Arc<Window>,
     renderer: SkyRenderer,
+    monitor_rect: MonitorRect,
     transition: WeatherTransition,
     strategy: Box<dyn WallpaperAttachStrategy>,
     attached: AttachedWallpaperState,
@@ -164,9 +167,11 @@ impl EngineApp {
         }
 
         let now = Instant::now();
+        let monitor_rect = mon.to_monitor_rect();
         self.session = Some(ActiveDesktopSession {
             window,
             renderer,
+            monitor_rect,
             transition,
             strategy,
             attached,
@@ -288,6 +293,7 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -301,6 +307,20 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
             WindowEvent::Resized(new_size) => {
                 if let Some(session) = self.session.as_mut() {
                     session.renderer.resize(new_size.width, new_size.height);
+                    #[allow(clippy::cast_precision_loss)]
+                    if new_size.width > 0 && new_size.height > 0 {
+                        session.monitor_rect.width_px = new_size.width as f32;
+                        session.monitor_rect.height_px = new_size.height as f32;
+                    }
+                }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Some(session) = self.session.as_mut() {
+                    #[allow(clippy::cast_possible_truncation)]
+                    let scale = scale_factor as f32;
+                    if scale.is_finite() && scale > 0.0 {
+                        session.monitor_rect.dpi_scale = scale;
+                    }
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -314,9 +334,13 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
                     art_style,
                     bg_fit_mode,
                     bg_image_path,
+                    widgets,
+                    temp_c,
+                    city_name,
                 ) = match self.state.lock() {
                     Ok(guard) => {
                         let (sr, ss) = guard.active_sunrise_sunset_minutes();
+                        let (temp, city) = guard.active_temperature_and_city();
                         (
                             guard.is_paused(),
                             guard.effective_weather_params(),
@@ -327,6 +351,9 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
                             guard.active_bundle.preset.art_style,
                             guard.active_bundle.preset.bg_fit_mode,
                             guard.active_bundle.preset.bg_image_path.clone(),
+                            guard.active_widgets(),
+                            temp,
+                            city,
                         )
                     }
                     Err(_) => return,
@@ -372,7 +399,19 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
                     has_custom_bg,
                 );
 
-                match session.renderer.render(&uniforms) {
+                let widget_ctx = WidgetDataContext {
+                    now_local: Local::now(),
+                    temp_c,
+                    condition_label: weather.condition_label.clone(),
+                    city_name,
+                };
+
+                match session.renderer.render(
+                    &uniforms,
+                    &widgets,
+                    &widget_ctx,
+                    &session.monitor_rect,
+                ) {
                     Ok(()) => {}
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                         session.renderer.reconfigure();
