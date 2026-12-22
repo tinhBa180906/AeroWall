@@ -157,14 +157,17 @@ fn handle_ipc_request(
             let _ = proxy.send_event(EngineUserEvent::WakeRender);
             IpcResponse::Ack
         }
-        IpcRequest::SetActivePreset { preset_id, .. } => {
+        IpcRequest::SetActivePreset {
+            preset_id,
+            monitor_id,
+        } => {
             let Ok(mut guard) = state_lock.lock() else {
                 return IpcResponse::Error {
                     code: IpcErrorCode::Internal,
                     message: "engine state lock poisoned".to_owned(),
                 };
             };
-            match guard.switch_preset(&preset_id) {
+            match guard.switch_preset_for_target(&preset_id, monitor_id.as_deref()) {
                 Ok(()) => {
                     if let Some(wake) = weather_wake {
                         wake.wake();
@@ -178,14 +181,14 @@ fn handle_ipc_request(
                 },
             }
         }
-        IpcRequest::EnterEditMode { .. } => {
+        IpcRequest::EnterEditMode { monitor_id } => {
             let Ok(mut guard) = state_lock.lock() else {
                 return IpcResponse::Error {
                     code: IpcErrorCode::Internal,
                     message: "engine state lock poisoned".to_owned(),
                 };
             };
-            guard.enter_edit_mode();
+            guard.enter_edit_mode_for_monitor(monitor_id);
             let _ = proxy.send_event(EngineUserEvent::WakeRender);
             IpcResponse::Ack
         }

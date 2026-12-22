@@ -16,7 +16,7 @@ use winit::window::Window;
 use crate::renderer::background::load_background_image;
 use crate::renderer::transition::InterpolatedWeather;
 use crate::renderer::widget_format::WidgetDataContext;
-use crate::renderer::widgets::WidgetRenderer;
+use crate::renderer::widgets::{SharedTextResources, WidgetRenderer};
 
 /// Embedded WGSL source for Pass 1 (sky + FBM clouds + fog + storm + art styles + `CUSTOM_BG`).
 pub const ATMOSPHERE_WGSL_SOURCE: &str = include_str!("shaders/atmosphere.wgsl");
@@ -233,41 +233,38 @@ pub fn parse_hex_rgb_linear(hex: &str) -> [f32; 3] {
     ]
 }
 
-/// Two-pipeline single-pass `wgpu` weather renderer (`atmosphere.wgsl` + `particles.wgsl`).
+/// Single shared `wgpu` GPU device, pipelines, particle vertex buffer, and `glyphon`
+/// font system reused across all monitor surfaces (prevents multiplying DX12/font RAM).
 #[derive(Debug)]
-pub struct SkyRenderer {
-    surface: wgpu::Surface<'static>,
+pub struct SharedGpuContext {
+    instance: wgpu::Instance,
+    adapter_info: wgpu::AdapterInfo,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    adapter_info: wgpu::AdapterInfo,
+    surface_format: wgpu::TextureFormat,
+    alpha_mode: wgpu::CompositeAlphaMode,
     atmosphere_pipeline: wgpu::RenderPipeline,
     particle_pipeline: wgpu::RenderPipeline,
-    uniform_buffer: wgpu::Buffer,
-    particle_buffer: wgpu::Buffer,
     atmosphere_bgl: wgpu::BindGroupLayout,
-    atmosphere_bind_group: wgpu::BindGroup,
-    particle_bind_group: wgpu::BindGroup,
+    particle_bgl: wgpu::BindGroupLayout,
+    particle_buffer: wgpu::Buffer,
     bg_sampler: wgpu::Sampler,
-    widgets: WidgetRenderer,
-    loaded_bg_path: Option<String>,
-    bg_dimensions: (u32, u32),
-    has_custom_bg: bool,
+    fallback_bg_view: wgpu::TextureView,
+    shared_text: SharedTextResources,
 }
 
-impl SkyRenderer {
-    /// Initializes `wgpu` with `DX12 -> Vulkan -> GL`, `LowPower`, `MemoryHints::MemoryUsage`,
-    /// `sRGB` surface (`EC-03`), `desired_maximum_frame_latency = 1`, and `2,400` GPU particle seeds.
+impl SharedGpuContext {
+    /// Initializes the single `wgpu` context (`DX12 -> Vulkan -> GL`, `LowPower`,
+    /// `MemoryHints::MemoryUsage`, `sRGB` surface, `2,400` particle seeds) and creates
+    /// the first [`WallpaperSurfaceRenderer`] for `first_window`.
     ///
     /// # Errors
     /// Returns an error if no compatible GPU adapter or surface format is found.
     #[allow(clippy::too_many_lines)]
-    pub fn new(window: &Arc<Window>) -> anyhow::Result<Self> {
-        let size = window.inner_size();
-        let width = size.width.max(1);
-        let height = size.height.max(1);
-
-        let (surface, adapter) = create_surface_and_adapter(window)?;
+    pub fn new_with_first_surface(
+        first_window: &Arc<Window>,
+    ) -> anyhow::Result<(Self, WallpaperSurfaceRenderer)> {
+        let (instance, surface, adapter) = create_instance_surface_and_adapter(first_window)?;
         let adapter_info = adapter.get_info();
 
         let (device, queue) = pollster::block_on(adapter.request_device(
@@ -296,25 +293,6 @@ impl SkyRenderer {
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Opaque);
 
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width,
-            height,
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode,
-            view_formats: vec![],
-            desired_maximum_frame_latency: 1,
-        };
-        surface.configure(&device, &config);
-
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("aerowall-weather-uniforms"),
-            size: std::mem::size_of::<WeatherUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let seeds = generate_particle_seeds(PARTICLE_COUNT);
         let seed_bytes = bytemuck::cast_slice(&seeds);
         let particle_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -334,7 +312,7 @@ impl SkyRenderer {
             ..wgpu::SamplerDescriptor::default()
         });
 
-        let fallback_view = create_rgba_texture_view(&device, &queue, 1, 1, &[0, 0, 0, 0]);
+        let fallback_bg_view = create_rgba_texture_view(&device, &queue, 1, 1, &[0, 0, 0, 0]);
 
         let atmosphere_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("aerowall-atmosphere-bgl"),
@@ -368,14 +346,6 @@ impl SkyRenderer {
             ],
         });
 
-        let atmosphere_bind_group = create_atmosphere_bind_group(
-            &device,
-            &atmosphere_bgl,
-            &uniform_buffer,
-            &fallback_view,
-            &bg_sampler,
-        );
-
         let particle_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("aerowall-particle-bgl"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -387,15 +357,6 @@ impl SkyRenderer {
                     min_binding_size: None,
                 },
                 count: None,
-            }],
-        });
-
-        let particle_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("aerowall-particle-bg"),
-            layout: &particle_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
             }],
         });
 
@@ -506,33 +467,153 @@ impl SkyRenderer {
             cache: None,
         });
 
-        let widgets = WidgetRenderer::new(&device, &queue, format, width, height);
-
-        Ok(Self {
-            surface,
+        let shared_text = SharedTextResources::new(&device);
+        let ctx = Self {
+            instance,
+            adapter_info,
             device,
             queue,
-            config,
-            adapter_info,
+            surface_format: format,
+            alpha_mode,
             atmosphere_pipeline,
             particle_pipeline,
-            uniform_buffer,
-            particle_buffer,
             atmosphere_bgl,
+            particle_bgl,
+            particle_buffer,
+            bg_sampler,
+            fallback_bg_view,
+            shared_text,
+        };
+
+        let size = first_window.inner_size();
+        let first_renderer = ctx.create_surface_renderer_from_surface(
+            surface,
+            size.width.max(1),
+            size.height.max(1),
+        );
+
+        Ok((ctx, first_renderer))
+    }
+
+    /// Creates an additional per-monitor [`WallpaperSurfaceRenderer`] reusing this shared GPU device.
+    ///
+    /// # Errors
+    /// Returns an error if `wgpu::Instance::create_surface` fails for `window`.
+    pub fn create_surface_renderer(
+        &self,
+        window: &Arc<Window>,
+    ) -> anyhow::Result<WallpaperSurfaceRenderer> {
+        let surface = self
+            .instance
+            .create_surface(Arc::clone(window))
+            .context("wgpu::Instance::create_surface failed for monitor window")?;
+        let size = window.inner_size();
+        Ok(self.create_surface_renderer_from_surface(
+            surface,
+            size.width.max(1),
+            size.height.max(1),
+        ))
+    }
+
+    fn create_surface_renderer_from_surface(
+        &self,
+        surface: wgpu::Surface<'static>,
+        width: u32,
+        height: u32,
+    ) -> WallpaperSurfaceRenderer {
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: self.surface_format,
+            width: width.max(1),
+            height: height.max(1),
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: self.alpha_mode,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 1,
+        };
+        surface.configure(&self.device, &config);
+
+        let uniform_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("aerowall-weather-uniforms"),
+            size: std::mem::size_of::<WeatherUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let atmosphere_bind_group = create_atmosphere_bind_group(
+            &self.device,
+            &self.atmosphere_bgl,
+            &uniform_buffer,
+            &self.fallback_bg_view,
+            &self.bg_sampler,
+        );
+
+        let particle_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("aerowall-particle-bg"),
+            layout: &self.particle_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+
+        let widgets = WidgetRenderer::new(
+            &self.device,
+            &self.queue,
+            &self.shared_text,
+            self.surface_format,
+            width,
+            height,
+        );
+
+        WallpaperSurfaceRenderer {
+            surface,
+            config,
+            uniform_buffer,
             atmosphere_bind_group,
             particle_bind_group,
-            bg_sampler,
             widgets,
             loaded_bg_path: None,
             bg_dimensions: (1, 1),
             has_custom_bg: false,
-        })
+        }
     }
 
+    /// Returns metadata for the selected GPU adapter and graphics backend.
+    #[must_use]
+    pub const fn adapter_info(&self) -> &wgpu::AdapterInfo {
+        &self.adapter_info
+    }
+
+    /// Returns the configured swapchain surface texture format.
+    #[must_use]
+    pub const fn surface_format(&self) -> wgpu::TextureFormat {
+        self.surface_format
+    }
+}
+
+/// Per-surface `wgpu` swapchain, uniforms, custom background binding, and `glyphon` widget pass.
+#[derive(Debug)]
+pub struct WallpaperSurfaceRenderer {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    uniform_buffer: wgpu::Buffer,
+    atmosphere_bind_group: wgpu::BindGroup,
+    particle_bind_group: wgpu::BindGroup,
+    widgets: WidgetRenderer,
+    loaded_bg_path: Option<String>,
+    bg_dimensions: (u32, u32),
+    has_custom_bg: bool,
+}
+
+impl WallpaperSurfaceRenderer {
     /// Synchronizes the bound `CUSTOM_BG` texture on demand when `art_style` or `bg_image_path` changes.
-    ///
-    /// Falls back gracefully to the `1x1` fallback texture if the file is missing or corrupt.
-    pub fn sync_custom_background(&mut self, art_style: ArtStyle, bg_image_path: Option<&str>) {
+    pub fn sync_custom_background(
+        &mut self,
+        gpu: &SharedGpuContext,
+        art_style: ArtStyle,
+        bg_image_path: Option<&str>,
+    ) {
         let desired_path = if art_style == ArtStyle::CustomBg {
             bg_image_path.map(str::to_owned)
         } else {
@@ -548,18 +629,18 @@ impl SkyRenderer {
             match load_background_image(Path::new(path_str)) {
                 Ok(img) => {
                     let view = create_rgba_texture_view(
-                        &self.device,
-                        &self.queue,
+                        &gpu.device,
+                        &gpu.queue,
                         img.width,
                         img.height,
                         &img.rgba8,
                     );
                     self.atmosphere_bind_group = create_atmosphere_bind_group(
-                        &self.device,
-                        &self.atmosphere_bgl,
+                        &gpu.device,
+                        &gpu.atmosphere_bgl,
                         &self.uniform_buffer,
                         &view,
-                        &self.bg_sampler,
+                        &gpu.bg_sampler,
                     );
                     self.bg_dimensions = (img.width, img.height);
                     self.has_custom_bg = true;
@@ -580,29 +661,15 @@ impl SkyRenderer {
             }
         }
 
-        let fallback_view =
-            create_rgba_texture_view(&self.device, &self.queue, 1, 1, &[0, 0, 0, 0]);
         self.atmosphere_bind_group = create_atmosphere_bind_group(
-            &self.device,
-            &self.atmosphere_bgl,
+            &gpu.device,
+            &gpu.atmosphere_bgl,
             &self.uniform_buffer,
-            &fallback_view,
-            &self.bg_sampler,
+            &gpu.fallback_bg_view,
+            &gpu.bg_sampler,
         );
         self.bg_dimensions = (1, 1);
         self.has_custom_bg = false;
-    }
-
-    /// Returns metadata for the selected GPU adapter and graphics backend.
-    #[must_use]
-    pub const fn adapter_info(&self) -> &wgpu::AdapterInfo {
-        &self.adapter_info
-    }
-
-    /// Returns the configured swapchain surface texture format.
-    #[must_use]
-    pub const fn surface_format(&self) -> wgpu::TextureFormat {
-        self.config.format
     }
 
     /// Returns the current configured surface dimensions `(width, height)`.
@@ -618,18 +685,18 @@ impl SkyRenderer {
     }
 
     /// Reconfigures the swapchain surface after a resize or `SurfaceError::Lost`/`Outdated`.
-    pub fn resize(&mut self, width: u32, height: u32) {
+    pub fn resize(&mut self, gpu: &SharedGpuContext, width: u32, height: u32) {
         if width > 0 && height > 0 {
             self.config.width = width;
             self.config.height = height;
-            self.surface.configure(&self.device, &self.config);
-            self.widgets.resize(&self.queue, width, height);
+            self.surface.configure(&gpu.device, &self.config);
+            self.widgets.resize(&gpu.queue, width, height);
         }
     }
 
     /// Reconfigures the swapchain surface with its current dimensions.
-    pub fn reconfigure(&self) {
-        self.surface.configure(&self.device, &self.config);
+    pub fn reconfigure(&self, gpu: &SharedGpuContext) {
+        self.surface.configure(&gpu.device, &self.config);
     }
 
     /// Uploads `uniforms`, prepares `glyphon` widgets, and renders Pass 1 (atmosphere),
@@ -639,24 +706,31 @@ impl SkyRenderer {
     /// Propagates [`wgpu::SurfaceError`] so the event loop can recover cleanly.
     pub fn render(
         &mut self,
+        gpu: &mut SharedGpuContext,
         uniforms: &WeatherUniforms,
         particle_density_scale: f32,
         widgets: &[WidgetLayout],
         widget_ctx: &WidgetDataContext,
         monitor_rect: &MonitorRect,
     ) -> Result<(), wgpu::SurfaceError> {
-        self.queue
+        gpu.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(uniforms));
 
-        self.widgets
-            .prepare(&self.device, &self.queue, widgets, widget_ctx, monitor_rect);
+        self.widgets.prepare(
+            &gpu.device,
+            &gpu.queue,
+            &mut gpu.shared_text,
+            widgets,
+            widget_ctx,
+            monitor_rect,
+        );
 
         let output = self.surface.get_current_texture()?;
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut encoder = self
+        let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("aerowall-weather-encoder"),
@@ -685,15 +759,15 @@ impl SkyRenderer {
             });
 
             // Pass 1: Full-screen sky + FBM clouds + fog + storm + CUSTOM_BG
-            pass.set_pipeline(&self.atmosphere_pipeline);
+            pass.set_pipeline(&gpu.atmosphere_pipeline);
             pass.set_bind_group(0, &self.atmosphere_bind_group, &[]);
             pass.draw(0..3, 0..1);
 
             // Pass 2: Stateless GPU-instanced rain/snow particles (0 CPU per-frame sim)
             if active_particles > 0 {
-                pass.set_pipeline(&self.particle_pipeline);
+                pass.set_pipeline(&gpu.particle_pipeline);
                 pass.set_bind_group(0, &self.particle_bind_group, &[]);
-                pass.set_vertex_buffer(0, self.particle_buffer.slice(..));
+                pass.set_vertex_buffer(0, gpu.particle_buffer.slice(..));
                 pass.draw(0..6, 0..active_particles);
             }
 
@@ -701,7 +775,7 @@ impl SkyRenderer {
             self.widgets.render(&mut pass);
         }
 
-        self.queue.submit(std::iter::once(encoder.finish()));
+        gpu.queue.submit(std::iter::once(encoder.finish()));
         output.present();
         Ok(())
     }
@@ -774,9 +848,9 @@ fn create_atmosphere_bind_group(
     })
 }
 
-fn create_surface_and_adapter(
+fn create_instance_surface_and_adapter(
     window: &Arc<Window>,
-) -> anyhow::Result<(wgpu::Surface<'static>, wgpu::Adapter)> {
+) -> anyhow::Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter)> {
     let backend_order = [
         wgpu::Backends::DX12,
         wgpu::Backends::VULKAN,
@@ -798,7 +872,7 @@ fn create_surface_and_adapter(
                 force_fallback_adapter: false,
             }))
         {
-            return Ok((surface, adapter));
+            return Ok((instance, surface, adapter));
         }
     }
 

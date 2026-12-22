@@ -1,18 +1,49 @@
-//! Condvar-driven background Auto-Pause & Battery Eco Mode watchdog worker (`UC-05`, `FR-SYS-03`).
+//! Condvar-driven background Auto-Pause, Battery Eco Mode, Display Hot-Plug Topology,
+//! and System Clock/Timezone Shift (`EC-04`) watchdog worker (`UC-05`, `FR-SYS-03`, `FR-SHELL-03`).
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use aerowall_win32::display::MonitorInfo;
+use aerowall_core::models::AutoPauseMode;
+use aerowall_core::multimonitor::{MonitorDescriptor, topology_fingerprint};
+use aerowall_win32::display::{MonitorInfo, enumerate_monitors};
 use aerowall_win32::watchdog::{query_foreground_window, query_power_status, should_autopause};
 use tracing::{info, warn};
 
 use crate::state::EngineState;
+use crate::time_guard::ClockShiftDetector;
+use crate::weather::WeatherWakeHandle;
 
-/// Polling cadence for foreground window and AC/battery status checks (`500 ms`).
+/// Polling cadence for foreground window, AC/battery, and clock-shift checks (`500 ms`).
 pub const WATCHDOG_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Display topology hot-plug / DPI fingerprint check interval (`2 s`).
+pub const TOPOLOGY_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Converts a Win32 [`MonitorInfo`] slice into OS-agnostic [`MonitorDescriptor`]s.
+#[must_use]
+pub fn monitors_to_descriptors(monitors: &[MonitorInfo]) -> Vec<MonitorDescriptor> {
+    monitors
+        .iter()
+        .map(|m| {
+            let rect = m.to_monitor_rect();
+            MonitorDescriptor {
+                monitor_id: m.monitor_id.clone(),
+                device_name: m.device_name.clone(),
+                left: m.bounds.left,
+                top: m.bounds.top,
+                width: u32::try_from(m.bounds.width().max(1)).unwrap_or(1),
+                height: u32::try_from(m.bounds.height().max(1)).unwrap_or(1),
+                dpi_scale: m.dpi_scale,
+                is_primary: m.is_primary,
+                work_area_insets: rect.safe_insets,
+            }
+        })
+        .collect()
+}
 
 /// Thread-safe handle for waking or stopping the background watchdog worker.
 #[derive(Debug, Clone)]
@@ -38,7 +69,7 @@ impl WatchdogWakeHandle {
     }
 }
 
-/// Owns the dedicated background Auto-Pause & battery watchdog thread.
+/// Owns the dedicated background Auto-Pause, topology, and clock-shift watchdog thread.
 #[derive(Debug)]
 pub struct WatchdogWorker {
     wake_handle: WatchdogWakeHandle,
@@ -48,14 +79,15 @@ pub struct WatchdogWorker {
 impl WatchdogWorker {
     /// Spawns the background watchdog thread.
     ///
-    /// `on_state_changed` is invoked ONLY when `(paused_by_fullscreen, on_battery, runtime_state)`
+    /// `on_state_changed` is invoked ONLY when pause/battery/topology/clock-shift state
     /// actually changes, keeping `winit`'s `ControlFlow::Wait` completely idle when paused.
     ///
     /// # Errors
     /// Returns an error if the OS thread cannot be spawned.
     pub fn start<F>(
         state: Arc<Mutex<EngineState>>,
-        primary_monitor: MonitorInfo,
+        initial_monitors: Vec<MonitorInfo>,
+        weather_wake: Option<WeatherWakeHandle>,
         on_state_changed: F,
     ) -> anyhow::Result<Self>
     where
@@ -70,7 +102,13 @@ impl WatchdogWorker {
         let worker = thread::Builder::new()
             .name("aerowall-watchdog".to_owned())
             .spawn(move || {
-                watchdog_loop(&state, &primary_monitor, &bg_handle, &on_state_changed);
+                watchdog_loop(
+                    &state,
+                    initial_monitors,
+                    weather_wake.as_ref(),
+                    &bg_handle,
+                    &on_state_changed,
+                );
             })?;
 
         Ok(Self {
@@ -100,9 +138,11 @@ impl Drop for WatchdogWorker {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn watchdog_loop<F>(
     state_lock: &Arc<Mutex<EngineState>>,
-    primary_monitor: &MonitorInfo,
+    mut monitors: Vec<MonitorInfo>,
+    weather_wake: Option<&WeatherWakeHandle>,
     handle: &WatchdogWakeHandle,
     on_state_changed: &F,
 ) where
@@ -111,8 +151,48 @@ fn watchdog_loop<F>(
     let own_pid = std::process::id();
     let mut last_on_battery = false;
     let mut logged_initial_power = false;
+    let mut last_topology_fp = topology_fingerprint(&monitors_to_descriptors(&monitors));
+    let mut last_topology_check = Instant::now();
+    let mut clock_detector = ClockShiftDetector::now();
 
     while !handle.shutdown.load(Ordering::Acquire) {
+        // 1. Detect system timezone / wall-clock jumps (EC-04).
+        if let Some(shift) = clock_detector.check_now() {
+            info!(
+                ?shift,
+                "EC-04 detected system time or timezone change; refreshing widgets and solar cycle"
+            );
+            if let Some(wake) = weather_wake {
+                wake.wake();
+            }
+            on_state_changed();
+        }
+
+        // 2. Detect display hot-plug, disconnect, resolution, or DPI changes every 2s (FR-SHELL-03).
+        if last_topology_check.elapsed() >= TOPOLOGY_CHECK_INTERVAL {
+            last_topology_check = Instant::now();
+            if let Ok(latest) = enumerate_monitors()
+                && !latest.is_empty()
+            {
+                let latest_fp = topology_fingerprint(&monitors_to_descriptors(&latest));
+                if latest_fp != last_topology_fp {
+                    info!(
+                        old_fingerprint = %last_topology_fp,
+                        new_fingerprint = %latest_fp,
+                        monitor_count = latest.len(),
+                        "display topology changed; scheduling multi-surface rebuild"
+                    );
+                    last_topology_fp = latest_fp;
+                    monitors = latest;
+                    if let Ok(mut guard) = state_lock.lock() {
+                        guard.sync_monitors_to_db(&monitors);
+                        guard.topology_rebuild_requested = true;
+                    }
+                    on_state_changed();
+                }
+            }
+        }
+
         let (auto_pause_enabled, autopause_mode, whitelist) = match state_lock.lock() {
             Ok(guard) => (
                 guard.settings.auto_pause_fullscreen,
@@ -141,15 +221,29 @@ fn watchdog_loop<F>(
             }
         };
 
+        let mut paused_monitors = HashSet::new();
         let paused_by_fullscreen = if auto_pause_enabled {
             match query_foreground_window() {
-                Ok(Some(sample)) => should_autopause(
-                    &sample,
-                    primary_monitor,
-                    autopause_mode,
-                    &whitelist,
-                    own_pid,
-                ),
+                Ok(Some(sample)) => {
+                    if autopause_mode == AutoPauseMode::PerMonitor {
+                        for mon in &monitors {
+                            if should_autopause(
+                                &sample,
+                                mon,
+                                AutoPauseMode::PerMonitor,
+                                &whitelist,
+                                own_pid,
+                            ) {
+                                paused_monitors.insert(mon.monitor_id.clone());
+                            }
+                        }
+                        !monitors.is_empty() && paused_monitors.len() == monitors.len()
+                    } else {
+                        monitors.iter().any(|mon| {
+                            should_autopause(&sample, mon, autopause_mode, &whitelist, own_pid)
+                        })
+                    }
+                }
                 Ok(None) => false,
                 Err(err) => {
                     warn!("watchdog foreground window probe failed: {err}");
@@ -162,7 +256,11 @@ fn watchdog_loop<F>(
 
         let transition = match state_lock.lock() {
             Ok(mut guard) => {
-                if guard.apply_watchdog_status(paused_by_fullscreen, on_battery) {
+                if guard.apply_watchdog_status_multi(
+                    paused_by_fullscreen,
+                    paused_monitors,
+                    on_battery,
+                ) {
                     Some((guard.runtime_state, guard.effective_target_fps()))
                 } else {
                     None
