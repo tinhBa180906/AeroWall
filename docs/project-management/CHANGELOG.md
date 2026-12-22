@@ -3,7 +3,12 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conventional Commits.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-22
+
+### Release Packaging & Project Closure (`TASK-5.3`)
+- Bumped workspace version cleanly to `1.0.0` across all 4 crates and excluded `dist/` & `.zip` artifacts in `.gitignore`.
+- Added UAC-free Per-User Inno Setup 6 installer script (`packaging/aerowall.iss`) and reproducible Windows release builder (`scripts/build-release.ps1` generating `AeroWall-v1.0.0-win64-portable.zip` + `SHA256SUMS.txt`).
+- Authored production release & closure docs: `README.md`, `docs/USER_GUIDE.md`, `docs/RELEASE_NOTES_v1.0.0.md`, `docs/project-management/DEPLOYMENT_PLAN.md`, and `docs/project-management/PROJECT_COMPLETION_REPORT.md`.
 
 ### Added & Optimized — Phase 5 QA & `TD-01` Resolution (`TASK-5.2`)
 - Added `aerowall-win32::memory::{query_current_process_handle_count, trim_current_process_working_set}` (`GetProcessHandleCount` + `K32EmptyWorkingSet`).
