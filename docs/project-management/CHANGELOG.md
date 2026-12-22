@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added — Phase 4 Milestone (`TASK-4.2`)
+- Implemented `aerowall-studio::overlay_state` (`OverlayState`): headless-testable HiDPI drag math reusing `aerowall_core::layout` (`normalized_to_physical`, `physical_to_normalized`, `clamp_to_safe_area`, `snap_to_grid`, `detect_center_guides`) with Safe-Area taskbar clamping (`UC-03 A2`) and Save/Cancel SQLite fidelity (`UC-03 A1`).
+- Implemented `aerowall-studio::overlay_app` (`OverlayApp`): borderless, transparent, always-on-top `--edit-layout` overlay with subtle grid lines, Safe-Area boundary frame, Center Alignment Guides (`X=0.5`, `Y=0.5`), interactive drag bounding boxes, movable floating typography inspector with WCAG contrast warning, `Enter`/`Esc`/arrow shortcuts, and guaranteed `on_exit` `ExitEditMode { commit_reload: true }` cleanup.
+- Wired separate overlay mutex (`Local\AeroWall_Overlay_SingleInstance_Mutex`), `"Launch Desktop Edit Overlay"` process spawner in `ui/widgets_tab.rs`, and focus-regain SQLite refresh in `app.rs`.
+- Added `ADR-014`, `edit_overlay` integration tests (57/57 workspace tests passing), and live `--release` Engine ↔ Transparent Overlay smoke verification (`1280x800` logical on `1920x1200 @ 1.50x`, `0` stray processes).
+
 ### Added — Phase 4 (`TASK-4.1`)
 - Implemented `aerowall-studio` (`#![forbid(unsafe_code)]`, `eframe 0.31` / `egui 0.31` `glow` + native Win32 `rfd 0.15`):
   - `config.rs`: CLI parser (`--db-path`, `--pipe-name`, `--mutex-name`, `--edit-layout`, `--smoke-exit-after-ms`) and Studio Single-Instance Mutex.
