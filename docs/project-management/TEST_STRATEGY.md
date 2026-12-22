@@ -27,4 +27,5 @@ Every PR and phase gate must pass the baseline static & unit suite:
 
 ### 2.4 Security & Edge Case Verification (`ST-*`, `IT-EC-*`)
 - Static audit confirming zero `WH_MOUSE_LL`/`WH_KEYBOARD_LL` references, zero UAC manifest elevation, `rustls`-only TLS 1.2/1.3, and `unsafe` strictly confined to `aerowall-win32`.
-- Manual/automated verification of `EC-01` (`Win+D`/`Win+Tab`), `EC-02` (Borderless Fullscreen), `EC-03` (HDR/Night Light), `EC-04` (`WM_TIMECHANGE`), and `EC-05` (Single-Instance Mutex).
+- Automated & live verification of `EC-01` (`Win+D`/`Win+Tab`), `EC-02` (Borderless Fullscreen), `EC-03` (HDR/Night Light sRGB), `EC-04` (`WM_TIMECHANGE`), and `EC-05` (Single-Instance Mutex dual-launch).
+- **Phase 5 QA Sign-Off:** See `docs/project-management/QA_VERIFICATION_REPORT.md` (`65/65` tests passing, `TD-01` resolved, `0` security violations).

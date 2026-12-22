@@ -128,3 +128,11 @@
   - Run `2 s` topology fingerprint diffing, per-monitor `AutoPauseMode::PerMonitor` evaluation (`paused_monitors: HashSet<String>`), and `ClockShiftDetector` (`EC-04`: timezone offset delta or `> 60 s` wall-clock jump) inside `WatchdogWorker`.
   - Add per-monitor preset targeting (`SetActivePreset { preset_id, monitor_id }`) and `--monitor-id` Edit Overlay positioning in `aerowall-studio`.
 - **Consequences:** Adding displays reuses the single `wgpu::Device` and `FontSystem`, zero single-monitor memory regression (`131.84–134.97 MB` Private in `--release`), true per-monitor Auto-Pause isolation, and automatic `monitor_profiles` synchronization to SQLite.
+
+## ADR-016: `TD-01` Resolution — `GL → Vulkan → DX12` Auto Priority & Safe Working Set Trimming (`TASK-5.2`)
+- **Status:** Accepted
+- **Context:** `TD-01` tracked `~132–135 MB` `PrivateUsage` on `Intel(R) UHD Graphics` under `wgpu 24` `DX12`. Empirical `--release` benchmarking across all 3 backends (`1920x1200 @ 1.50x`, `2,400` storm particles + `glyphon` widgets) measured: `DX12` (`133.30 MB` Private, `Bgra8UnormSrgb`), `Vulkan` (`90.68 MB` Private, `Bgra8UnormSrgb`), and `GL` (`57.11 MB` Private, `Rgba8UnormSrgb`).
+- **Decision:**
+  - Set `GraphicsBackendPreference::Auto` fallback order to **`GL → Vulkan → DX12`** while exposing `--graphics-backend <auto|dx12|vulkan|gl>` for diagnostics and driver overrides.
+  - Add `query_current_process_handle_count()` (`GetProcessHandleCount`) and `trim_current_process_working_set()` (`K32EmptyWorkingSet`) in `aerowall-win32::memory`, invoking trimming once after initial pipeline compilation and once upon entering global `Paused` state.
+- **Consequences:** Cuts true `PrivateUsage` by **`-57.2%`** (`133.30 MB → 57.11 MB`), brings resident `WorkingSetSize` down to **`8.28–11.43 MB`** (`< 40 MB` `NFR-PERF-01`), preserves `Rgba8UnormSrgb` (`EC-03`), achieves `274.02 ms` cold start (`< 1.5 s`), and closes `TD-01` with verified `--release` soak data (`0.15 ms` avg / `0.32 ms` p95 IPC across 50 cycles).
