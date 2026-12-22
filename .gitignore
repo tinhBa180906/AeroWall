@@ -8,7 +8,9 @@
 **/*.rs.bk
 *.pdb
 
-# Installers & compiled local binaries
+# Installers, staged release bundles & compiled local binaries
+/dist/
+*.zip
 *.msi
 *.exe
 
