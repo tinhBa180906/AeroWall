@@ -7,4 +7,6 @@ pub mod config;
 pub mod controller;
 pub mod geocoding;
 pub mod ipc_client;
+pub mod overlay_app;
+pub mod overlay_state;
 pub mod ui;

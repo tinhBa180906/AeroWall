@@ -1,4 +1,5 @@
-//! `AeroWall` Studio (`aerowall-studio.exe`) — Process 2 on-demand `egui`/`eframe` UI.
+//! `AeroWall` Studio (`aerowall-studio.exe`) — Process 2 on-demand `egui`/`eframe` UI
+//! and Transparent Desktop Edit Overlay (`--edit-layout`).
 //!
 //! Exits completely when closed (`GAP-01`), freeing 100% of UI RAM while Process 1
 //! (`aerowall-engine.exe`) and its System Tray remain running undisturbed.
@@ -9,6 +10,9 @@ use std::process::ExitCode;
 
 use aerowall_studio::app::AeroWallStudioApp;
 use aerowall_studio::config::StudioConfig;
+use aerowall_studio::overlay_app::{
+    OverlayApp, overlay_viewport_logical_bounds, resolve_primary_monitor,
+};
 use aerowall_win32::display::enable_per_monitor_dpi_awareness;
 use aerowall_win32::single_instance::{SingleInstanceAcquisition, SingleInstanceGuard};
 use eframe::egui;
@@ -32,17 +36,19 @@ fn main() -> ExitCode {
         }
     };
 
-    let _single_instance = match SingleInstanceGuard::acquire(&config.mutex_name) {
+    let mutex_name = config.effective_mutex_name().to_owned();
+    let _single_instance = match SingleInstanceGuard::acquire(&mutex_name) {
         Ok(SingleInstanceAcquisition::Acquired(guard)) => guard,
         Ok(SingleInstanceAcquisition::AlreadyRunning) => {
             info!(
-                mutex = %config.mutex_name,
-                "aerowall-studio is already running; exiting duplicate instance cleanly"
+                mutex = %mutex_name,
+                edit_layout = config.edit_layout,
+                "aerowall-studio mode is already running; exiting duplicate instance cleanly"
             );
             return ExitCode::SUCCESS;
         }
         Err(err) => {
-            error!("failed acquiring Studio single-instance mutex: {err}");
+            error!("failed acquiring single-instance mutex: {err}");
             return ExitCode::FAILURE;
         }
     };
@@ -56,6 +62,14 @@ fn main() -> ExitCode {
         "starting aerowall-studio"
     );
 
+    if config.edit_layout {
+        run_transparent_overlay(config)
+    } else {
+        run_settings_studio(config)
+    }
+}
+
+fn run_settings_studio(config: StudioConfig) -> ExitCode {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AeroWall Studio")
@@ -68,7 +82,7 @@ fn main() -> ExitCode {
         "AeroWall Studio",
         options,
         Box::new(move |cc| {
-            AeroWallStudioApp::new(cc, &config)
+            AeroWallStudioApp::new(cc, config)
                 .map(|app| Box::new(app) as Box<dyn eframe::App>)
                 .map_err(|err| Box::<dyn std::error::Error + Send + Sync>::from(err.to_string()))
         }),
@@ -78,6 +92,41 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             error!("aerowall-studio exited with eframe error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_transparent_overlay(config: StudioConfig) -> ExitCode {
+    let monitor = resolve_primary_monitor();
+    let (logical_pos, logical_size) = overlay_viewport_logical_bounds(&monitor);
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("AeroWall — Edit Layout Overlay")
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_always_on_top()
+            .with_resizable(false)
+            .with_position(egui::pos2(logical_pos[0], logical_pos[1]))
+            .with_inner_size(egui::vec2(logical_size[0], logical_size[1])),
+        ..eframe::NativeOptions::default()
+    };
+
+    let run_result = eframe::run_native(
+        "AeroWall — Edit Layout Overlay",
+        options,
+        Box::new(move |cc| {
+            OverlayApp::new(cc, &config, &monitor)
+                .map(|app| Box::new(app) as Box<dyn eframe::App>)
+                .map_err(|err| Box::<dyn std::error::Error + Send + Sync>::from(err.to_string()))
+        }),
+    );
+
+    match run_result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            error!("aerowall-studio Edit Overlay exited with eframe error: {err}");
             ExitCode::FAILURE
         }
     }
