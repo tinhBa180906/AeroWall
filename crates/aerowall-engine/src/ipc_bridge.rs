@@ -45,6 +45,7 @@ impl IpcBridgeHandle {
         proxy: EventLoopProxy<EngineUserEvent>,
         weather_wake: Option<WeatherWakeHandle>,
         watchdog_wake: Option<WatchdogWakeHandle>,
+        allow_studio_spawn: bool,
     ) -> anyhow::Result<Self> {
         let server = Arc::new(NamedPipeServer::bind(pipe_name)?);
         let shutdown_flag = Arc::new(AtomicBool::new(false));
@@ -61,6 +62,7 @@ impl IpcBridgeHandle {
                         &proxy,
                         weather_wake.as_ref(),
                         watchdog_wake.as_ref(),
+                        allow_studio_spawn,
                         req,
                     )
                 }) {
@@ -97,6 +99,7 @@ fn handle_ipc_request(
     proxy: &EventLoopProxy<EngineUserEvent>,
     weather_wake: Option<&WeatherWakeHandle>,
     watchdog_wake: Option<&WatchdogWakeHandle>,
+    allow_studio_spawn: bool,
     request: IpcRequest,
 ) -> IpcResponse {
     match request {
@@ -224,8 +227,14 @@ fn handle_ipc_request(
             IpcResponse::Ack
         }
         IpcRequest::OpenStudio => {
-            info!("received OpenStudio IPC request; spawning aerowall-studio.exe");
-            spawn_studio_app(false);
+            if allow_studio_spawn {
+                info!("received OpenStudio IPC request; spawning aerowall-studio.exe");
+                spawn_studio_app(false);
+            } else {
+                info!(
+                    "received OpenStudio IPC request (--no-tray headless mode; skipping GUI spawn)"
+                );
+            }
             IpcResponse::Ack
         }
         IpcRequest::Shutdown => {

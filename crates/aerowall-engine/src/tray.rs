@@ -2,7 +2,7 @@
 //! (`GAP-01`, `FR-SYS-02`).
 
 use std::fmt;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::Context;
 use tracing::{info, warn};
@@ -283,6 +283,9 @@ pub fn spawn_studio_app(edit_layout: bool) {
     }
 
     let mut cmd = Command::new(&studio_exe);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     if edit_layout {
         cmd.arg("--edit-layout");
     }
