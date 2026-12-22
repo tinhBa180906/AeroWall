@@ -6,6 +6,7 @@ use std::time::Instant;
 use aerowall_core::models::{TempUnit, TextAlign, TimeFormat, WidgetAnchor, WidgetType};
 use eframe::egui::{self, RichText};
 
+use crate::config::{StudioConfig, spawn_edit_overlay_process};
 use crate::controller::{
     StudioController, compute_hex_contrast_ratio, format_rgb_hex, is_low_contrast, parse_hex_rgb,
 };
@@ -17,6 +18,7 @@ use crate::ui::theme::{ACCENT, STATUS_WARN, card_frame};
 #[allow(clippy::too_many_lines)]
 pub fn show(
     ui: &mut egui::Ui,
+    config: &StudioConfig,
     controller: &mut StudioController,
     ipc: &StudioIpcClient,
     state: &mut StudioUiState,
@@ -39,23 +41,18 @@ pub fn show(
                     .button(RichText::new("✦ Launch Desktop Edit Overlay").color(ACCENT))
                     .clicked()
                 {
-                    state.show_overlay_notice = true;
-                    state.set_info(
-                        "Transparent Desktop Edit Overlay activates in TASK-4.2; fine-tune normalized X/Y below.",
-                    );
+                    let _ = controller.flush_all_pending_saves();
+                    match spawn_edit_overlay_process(config) {
+                        Ok(()) => {
+                            state.set_info(
+                                "Launched Transparent Desktop Edit Overlay — press Enter to save or Esc to cancel.",
+                            );
+                        }
+                        Err(err) => state.set_error(err),
+                    }
                 }
             });
         });
-
-        if state.show_overlay_notice {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(
-                    "ℹ Interactive drag-and-drop Transparent Edit Overlay will launch directly from here in TASK-4.2. All typography & position changes below hot-reload live onto your desktop right now.",
-                )
-                .color(STATUS_WARN),
-            );
-        }
     });
 
     ui.add_space(10.0);

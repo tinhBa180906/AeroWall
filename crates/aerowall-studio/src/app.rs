@@ -21,11 +21,13 @@ use crate::ui::{StudioTab, StudioUiState, presets_tab, system_tab, weather_tab, 
 /// Top-level `eframe` application owning the controller, IPC worker, and Geocoding worker.
 #[derive(Debug)]
 pub struct AeroWallStudioApp {
+    config: StudioConfig,
     controller: StudioController,
     ipc: StudioIpcClient,
     debouncer: GeocodingDebouncer,
     geocoding: Option<GeocodingWorker>,
     ui_state: StudioUiState,
+    was_focused: bool,
     started_at: Instant,
     smoke_exit_after: Option<Duration>,
     smoke_close_sent: bool,
@@ -37,7 +39,7 @@ impl AeroWallStudioApp {
     ///
     /// # Errors
     /// Returns an error if SQLite storage or the IPC worker cannot be initialized.
-    pub fn new(cc: &eframe::CreationContext<'_>, config: &StudioConfig) -> anyhow::Result<Self> {
+    pub fn new(cc: &eframe::CreationContext<'_>, config: StudioConfig) -> anyhow::Result<Self> {
         configure_studio_theme_and_fonts(&cc.egui_ctx);
 
         let mut controller = StudioController::open(&config.db_path)?;
@@ -57,15 +59,18 @@ impl AeroWallStudioApp {
 
         let initial_preset_name = controller.active_bundle.preset.name.clone();
         let ui_state = StudioUiState::new(config.edit_layout, &initial_preset_name);
+        let smoke_exit_after = config.smoke_exit_after_ms.map(Duration::from_millis);
 
         Ok(Self {
+            config,
             controller,
             ipc,
             debouncer: GeocodingDebouncer::new(),
             geocoding,
             ui_state,
+            was_focused: true,
             started_at: Instant::now(),
-            smoke_exit_after: config.smoke_exit_after_ms.map(Duration::from_millis),
+            smoke_exit_after,
             smoke_close_sent: false,
         })
     }
@@ -99,6 +104,18 @@ impl eframe::App for AeroWallStudioApp {
             self.ui_state
                 .set_error(format!("Auto-save to SQLite failed: {err}"));
         }
+
+        // 3b. Refresh from SQLite when regaining window focus (e.g. after Edit Overlay Save)
+        let is_focused = ctx.input(|i| i.focused);
+        if is_focused && !self.was_focused {
+            let _ = self.controller.flush_all_pending_saves();
+            if self.controller.reload_all().is_ok() {
+                self.ui_state
+                    .rename_preset_buf
+                    .clone_from(&self.controller.active_bundle.preset.name);
+            }
+        }
+        self.was_focused = is_focused;
 
         // Keep UI responsive for periodic status updates / debouncers without spinning CPU.
         ctx.request_repaint_after(Duration::from_millis(250));
@@ -222,7 +239,13 @@ impl eframe::App for AeroWallStudioApp {
                         &mut self.ui_state,
                     ),
                     StudioTab::Widgets => {
-                        widgets_tab::show(ui, &mut self.controller, &self.ipc, &mut self.ui_state);
+                        widgets_tab::show(
+                            ui,
+                            &self.config,
+                            &mut self.controller,
+                            &self.ipc,
+                            &mut self.ui_state,
+                        );
                     }
                     StudioTab::Presets => {
                         presets_tab::show(ui, &mut self.controller, &self.ipc, &mut self.ui_state);
