@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use aerowall_core::db::Storage;
 use aerowall_core::models::{
-    ArtStyle, AutoPauseWhitelistEntry, BgFitMode, LocationCache, Preset, PresetBundle, TempUnit,
-    TextAlign, TimeFormat, UserSettings, WeatherMode, WeatherOverride, WhitelistMatchRule,
-    WidgetAnchor, WidgetLayout, WidgetType, now_utc_rfc3339,
+    ArtStyle, AutoPauseWhitelistEntry, BgFitMode, LocationCache, MonitorProfile, Preset,
+    PresetBundle, TempUnit, TextAlign, TimeFormat, UserSettings, WeatherMode, WeatherOverride,
+    WhitelistMatchRule, WidgetAnchor, WidgetLayout, WidgetType, now_utc_rfc3339,
 };
 use aerowall_core::preset_codec::{PresetDocument, write_atomic};
 use aerowall_core::weather::GeocodingCandidate;
@@ -82,6 +82,8 @@ pub struct StudioController {
     pub active_bundle: PresetBundle,
     /// Persisted Auto-Pause whitelist entries.
     pub whitelist: Vec<AutoPauseWhitelistEntry>,
+    /// Synchronized display monitor profiles from SQLite `monitor_profiles`.
+    pub monitor_profiles: Vec<MonitorProfile>,
     /// Currently selected city/location row, if configured.
     pub active_location: Option<LocationCache>,
     /// Local Preview Time of Day slider value (`0.0..=23.98`).
@@ -110,6 +112,7 @@ impl StudioController {
         let presets = storage.list_presets()?;
         let active_bundle = load_active_bundle(&storage, &settings, &presets)?;
         let whitelist = storage.list_whitelist()?;
+        let monitor_profiles = storage.list_monitor_profiles().unwrap_or_default();
         let active_location = storage.get_active_location()?;
 
         Ok(Self {
@@ -118,6 +121,7 @@ impl StudioController {
             presets,
             active_bundle,
             whitelist,
+            monitor_profiles,
             active_location,
             preview_time_hours: 12.0,
             dirty_override_since: None,
@@ -134,7 +138,22 @@ impl StudioController {
         self.presets = self.storage.list_presets()?;
         self.active_bundle = load_active_bundle(&self.storage, &self.settings, &self.presets)?;
         self.whitelist = self.storage.list_whitelist()?;
+        self.monitor_profiles = self.storage.list_monitor_profiles().unwrap_or_default();
         self.active_location = self.storage.get_active_location()?;
+        Ok(())
+    }
+
+    /// Assigns `preset_id` to `monitor_id` in SQLite `monitor_profiles` (`Independent` mode).
+    ///
+    /// # Errors
+    /// Returns an error if SQLite update fails.
+    pub fn assign_monitor_preset(
+        &mut self,
+        monitor_id: &str,
+        preset_id: Option<&str>,
+    ) -> anyhow::Result<()> {
+        self.storage.set_monitor_preset(monitor_id, preset_id)?;
+        self.monitor_profiles = self.storage.list_monitor_profiles()?;
         Ok(())
     }
 

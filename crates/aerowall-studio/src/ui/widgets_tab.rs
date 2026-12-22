@@ -42,7 +42,7 @@ pub fn show(
                     .clicked()
                 {
                     let _ = controller.flush_all_pending_saves();
-                    match spawn_edit_overlay_process(config) {
+                    match spawn_edit_overlay_process(config, state.selected_monitor_id.as_deref()) {
                         Ok(()) => {
                             state.set_info(
                                 "Launched Transparent Desktop Edit Overlay — press Enter to save or Esc to cancel.",
@@ -50,6 +50,23 @@ pub fn show(
                         }
                         Err(err) => state.set_error(err),
                     }
+                }
+
+                if !controller.monitor_profiles.is_empty() {
+                    let mon_label = state.selected_monitor_id.as_deref().unwrap_or("Primary");
+                    egui::ComboBox::from_id_salt("widgets_target_monitor")
+                        .width(120.0)
+                        .selected_text(mon_label)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut state.selected_monitor_id, None, "Primary");
+                            for mon in &controller.monitor_profiles {
+                                ui.selectable_value(
+                                    &mut state.selected_monitor_id,
+                                    Some(mon.monitor_id.clone()),
+                                    &mon.monitor_id,
+                                );
+                            }
+                        });
                 }
             });
         });

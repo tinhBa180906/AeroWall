@@ -23,17 +23,23 @@ use crate::ui::theme::{
 
 const SYNC_IPC_TIMEOUT: Duration = Duration::from_millis(300);
 
-/// Resolves the primary Windows monitor for sizing the Transparent Edit Overlay,
-/// falling back gracefully to `1920x1080 @ 1.0x` if enumeration is unavailable.
+/// Resolves the target Windows monitor for `--monitor-id`, falling back gracefully
+/// to the primary monitor (or `1920x1080 @ 1.0x`) if unset or disconnected.
 #[must_use]
-pub fn resolve_primary_monitor() -> MonitorInfo {
-    if let Ok(monitors) = enumerate_monitors()
-        && let Some(primary) = monitors
+pub fn resolve_target_monitor(target_monitor_id: Option<&str>) -> MonitorInfo {
+    if let Ok(monitors) = enumerate_monitors() {
+        if let Some(target_id) = target_monitor_id
+            && let Some(found) = monitors.iter().find(|m| m.monitor_id == target_id)
+        {
+            return found.clone();
+        }
+        if let Some(primary) = monitors
             .iter()
             .find(|m| m.is_primary)
             .or_else(|| monitors.first())
-    {
-        return primary.clone();
+        {
+            return primary.clone();
+        }
     }
 
     MonitorInfo {
@@ -46,6 +52,12 @@ pub fn resolve_primary_monitor() -> MonitorInfo {
         dpi_scale: 1.0,
         is_primary: true,
     }
+}
+
+/// Resolves the primary Windows monitor for sizing the Transparent Edit Overlay.
+#[must_use]
+pub fn resolve_primary_monitor() -> MonitorInfo {
+    resolve_target_monitor(None)
 }
 
 /// Computes `(logical_pos, logical_size)` for the borderless transparent overlay viewport.

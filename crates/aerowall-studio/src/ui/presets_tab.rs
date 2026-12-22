@@ -2,6 +2,7 @@
 //! native Windows `.awpreset` JSON/TOML Import/Export (`rfd`), and `AWP1:` Base64 sharing (`FR-SYS-01`).
 
 use aerowall_core::ipc::IpcRequest;
+use aerowall_core::models::MultiMonitorMode;
 use eframe::egui::{self, RichText};
 
 use crate::controller::StudioController;
@@ -22,11 +23,53 @@ pub fn show(
 
     // 1. Preset List & Quick Actions
     card_frame().show(ui, |ui| {
-        ui.label(RichText::new("Saved Presets").strong().size(15.0));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Saved Presets").strong().size(15.0));
+            if controller.settings.multi_monitor_mode == MultiMonitorMode::Independent
+                && !controller.monitor_profiles.is_empty()
+            {
+                ui.add_space(12.0);
+                let selected_label = state
+                    .selected_monitor_id
+                    .as_deref()
+                    .unwrap_or("Global (All / Default)");
+                egui::ComboBox::from_label("Target Monitor")
+                    .selected_text(selected_label)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut state.selected_monitor_id,
+                            None,
+                            "Global (All / Default)",
+                        );
+                        for mon in &controller.monitor_profiles {
+                            let label = format!(
+                                "{} ({} @ {:.0}%)",
+                                mon.monitor_id,
+                                mon.resolution,
+                                mon.dpi_scale * 100.0
+                            );
+                            ui.selectable_value(
+                                &mut state.selected_monitor_id,
+                                Some(mon.monitor_id.clone()),
+                                label,
+                            );
+                        }
+                    });
+            }
+        });
         ui.add_space(6.0);
 
         for preset in &presets_snapshot {
-            let is_active = preset.preset_id == active_id;
+            let is_active = if let Some(ref mid) = state.selected_monitor_id {
+                controller
+                    .monitor_profiles
+                    .iter()
+                    .find(|m| &m.monitor_id == mid)
+                    .and_then(|m| m.active_preset_id.as_deref())
+                    .map_or(preset.preset_id == active_id, |pid| pid == preset.preset_id)
+            } else {
+                preset.preset_id == active_id
+            };
             ui.horizontal(|ui| {
                 let badge = if is_active { "● " } else { "○ " };
                 let text = if preset.is_default {
@@ -42,18 +85,36 @@ pub fn show(
                 };
 
                 if ui.selectable_label(is_active, btn_text).clicked() && !is_active {
-                    match controller.select_active_preset(&preset.preset_id) {
-                        Ok(()) => {
-                            state
-                                .rename_preset_buf
-                                .clone_from(&controller.active_bundle.preset.name);
-                            ipc.send_command(IpcRequest::SetActivePreset {
-                                preset_id: preset.preset_id.clone(),
-                                monitor_id: None,
-                            });
-                            state.set_info(format!("Activated preset '{}'", preset.name));
+                    if let Some(ref mid) = state.selected_monitor_id.clone() {
+                        match controller.assign_monitor_preset(mid, Some(&preset.preset_id)) {
+                            Ok(()) => {
+                                ipc.send_command(IpcRequest::SetActivePreset {
+                                    preset_id: preset.preset_id.clone(),
+                                    monitor_id: Some(mid.clone()),
+                                });
+                                state.set_info(format!(
+                                    "Assigned preset '{}' to monitor {mid}",
+                                    preset.name
+                                ));
+                            }
+                            Err(err) => {
+                                state.set_error(format!("Failed assigning monitor preset: {err}"));
+                            }
                         }
-                        Err(err) => state.set_error(format!("Failed switching preset: {err}")),
+                    } else {
+                        match controller.select_active_preset(&preset.preset_id) {
+                            Ok(()) => {
+                                state
+                                    .rename_preset_buf
+                                    .clone_from(&controller.active_bundle.preset.name);
+                                ipc.send_command(IpcRequest::SetActivePreset {
+                                    preset_id: preset.preset_id.clone(),
+                                    monitor_id: None,
+                                });
+                                state.set_info(format!("Activated preset '{}'", preset.name));
+                            }
+                            Err(err) => state.set_error(format!("Failed switching preset: {err}")),
+                        }
                     }
                 }
 
