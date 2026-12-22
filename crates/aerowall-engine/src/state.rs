@@ -1,17 +1,20 @@
 //! Shared live runtime state for `aerowall-engine`.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use aerowall_core::db::Storage;
 use aerowall_core::ipc::{EngineRuntimeState, EngineStatusSnapshot};
 use aerowall_core::models::{
-    ArtStyle, AutoPauseWhitelistEntry, LocationCache, PresetBundle, UserSettings, WeatherMode,
-    WeatherOverride, WidgetLayout,
+    ArtStyle, AutoPauseMode, AutoPauseWhitelistEntry, LocationCache, MonitorProfile, PresetBundle,
+    UserSettings, WeatherMode, WeatherOverride, WidgetLayout,
 };
+use aerowall_core::multimonitor::select_widgets_for_monitor;
 use aerowall_core::weather::{
     LiveWeatherReading, ResolvedWeatherParams, map_location_cache_to_params, map_wmo_to_params,
     parse_sun_time_minutes,
 };
+use aerowall_win32::display::MonitorInfo;
 
 use crate::config::{ArtStylePreview, WeatherPreview};
 
@@ -25,8 +28,12 @@ pub struct EngineState {
     pub runtime_state: EngineRuntimeState,
     /// Persisted singleton user settings.
     pub settings: UserSettings,
-    /// Currently loaded preset aggregate.
+    /// Currently loaded global active preset aggregate.
     pub active_bundle: PresetBundle,
+    /// Per-preset bundle cache for `MultiMonitorMode::Independent` surfaces.
+    pub preset_bundles: HashMap<String, PresetBundle>,
+    /// Synchronized monitor profiles from SQLite `monitor_profiles`.
+    pub monitor_profiles: Vec<MonitorProfile>,
     /// Active live manual weather override (updated immediately by IPC sliders).
     pub live_weather: WeatherOverride,
     /// Latest live weather snapshot fetched from Open-Meteo (`WeatherMode::Realtime`).
@@ -39,8 +46,12 @@ pub struct EngineState {
     pub widget_revision: u64,
     /// Auto-Pause process whitelist loaded from SQLite (`autopause_whitelist`).
     pub whitelist: Vec<AutoPauseWhitelistEntry>,
+    /// Per-monitor paused set when `AutoPauseMode::PerMonitor` is active.
+    pub paused_monitors: HashSet<String>,
     /// Whether currently in `EditPreview` mode (immune to fullscreen Auto-Pause).
     pub in_edit_preview: bool,
+    /// Target monitor ID when `EditPreview` is scoped to a single monitor (`None` = all).
+    pub edit_preview_monitor: Option<String>,
     /// Whether explicitly paused by user (`SetPaused(true)`).
     pub paused_by_user: bool,
     /// Whether automatically paused by fullscreen/maximized watchdog.
@@ -53,6 +64,8 @@ pub struct EngineState {
     pub last_update_was_slider: bool,
     /// Optional non-persisted storm flag for `--weather-preview storm`.
     pub preview_thunderstorm: bool,
+    /// Set true whenever monitor topology, multi-monitor mode, or per-monitor presets change.
+    pub topology_rebuild_requested: bool,
 }
 
 impl EngineState {
@@ -68,6 +81,8 @@ impl EngineState {
         let (settings, bundle) = load_active_bundle(&storage)?;
         let cached_location = storage.get_active_location().ok().flatten();
         let whitelist = storage.list_whitelist().unwrap_or_default();
+        let monitor_profiles = storage.list_monitor_profiles().unwrap_or_default();
+        let preset_bundles = load_referenced_bundles(&storage, &bundle, &monitor_profiles);
         let live_weather = bundle.weather_override.clone();
         let live_widgets = bundle.widgets.clone();
 
@@ -76,39 +91,142 @@ impl EngineState {
             runtime_state: EngineRuntimeState::Initializing,
             settings,
             active_bundle: bundle,
+            preset_bundles,
+            monitor_profiles,
             live_weather,
             live_weather_reading: None,
             cached_location,
             live_widgets,
             widget_revision: 1,
             whitelist,
+            paused_monitors: HashSet::new(),
             in_edit_preview: false,
+            edit_preview_monitor: None,
             paused_by_user: false,
             paused_by_fullscreen: false,
             on_battery: false,
             time_override_hours,
             last_update_was_slider: false,
             preview_thunderstorm: false,
+            topology_rebuild_requested: false,
         })
     }
 
-    /// Reloads settings and active preset bundle from SQLite WAL.
+    /// Reloads settings, active preset bundle, monitor profiles, and per-monitor bundles from SQLite WAL.
     ///
     /// # Errors
     /// Returns an error if database read fails.
     pub fn reload_from_db(&mut self) -> anyhow::Result<()> {
         let storage = Storage::open(&self.db_path)?;
         let (settings, bundle) = load_active_bundle(&storage)?;
+        let mode_changed = settings.multi_monitor_mode != self.settings.multi_monitor_mode;
         self.cached_location = storage.get_active_location().ok().flatten();
         self.whitelist = storage.list_whitelist().unwrap_or_default();
+        self.monitor_profiles = storage.list_monitor_profiles().unwrap_or_default();
+        self.preset_bundles = load_referenced_bundles(&storage, &bundle, &self.monitor_profiles);
         self.settings = settings;
         self.live_weather = bundle.weather_override.clone();
         self.live_widgets.clone_from(&bundle.widgets);
         self.active_bundle = bundle;
         self.last_update_was_slider = false;
         self.preview_thunderstorm = false;
+        if mode_changed {
+            self.topology_rebuild_requested = true;
+        }
         self.recompute_runtime_state();
         Ok(())
+    }
+
+    /// Synchronizes enumerated Windows monitors into SQLite `monitor_profiles` while preserving
+    /// any user-assigned `active_preset_id` per monitor.
+    pub fn sync_monitors_to_db(&mut self, monitors: &[MonitorInfo]) {
+        let Ok(storage) = Storage::open(&self.db_path) else {
+            return;
+        };
+        let existing = storage.list_monitor_profiles().unwrap_or_default();
+        for mon in monitors {
+            let assigned_preset = existing
+                .iter()
+                .find(|p| p.monitor_id == mon.monitor_id)
+                .and_then(|p| p.active_preset_id.clone());
+            let profile = mon.to_monitor_profile(assigned_preset);
+            let _ = storage.upsert_monitor_profile(&profile);
+        }
+        if let Ok(updated) = storage.list_monitor_profiles() {
+            self.preset_bundles = load_referenced_bundles(&storage, &self.active_bundle, &updated);
+            self.monitor_profiles = updated;
+        }
+    }
+
+    /// Switches active preset globally (`monitor_id == None`) or for a specific monitor
+    /// (`monitor_id == Some(id)`) in `MultiMonitorMode::Independent`.
+    ///
+    /// # Errors
+    /// Returns an error if the preset or monitor profile cannot be updated in SQLite.
+    pub fn switch_preset_for_target(
+        &mut self,
+        preset_id: &str,
+        monitor_id: Option<&str>,
+    ) -> anyhow::Result<()> {
+        if let Some(mid) = monitor_id {
+            let storage = Storage::open(&self.db_path)?;
+            let bundle = storage.get_preset_bundle(preset_id)?;
+            storage.set_monitor_preset(mid, Some(&bundle.preset.preset_id))?;
+            self.monitor_profiles = storage.list_monitor_profiles()?;
+            self.preset_bundles
+                .insert(bundle.preset.preset_id.clone(), bundle);
+            self.topology_rebuild_requested = true;
+            return Ok(());
+        }
+        self.switch_preset(preset_id)
+    }
+
+    /// Resolves the [`PresetBundle`] for `preset_id`, falling back to `active_bundle`.
+    #[must_use]
+    pub fn bundle_for_preset(&self, preset_id: &str) -> &PresetBundle {
+        if preset_id == self.active_bundle.preset.preset_id {
+            &self.active_bundle
+        } else {
+            self.preset_bundles
+                .get(preset_id)
+                .unwrap_or(&self.active_bundle)
+        }
+    }
+
+    /// Resolves effective weather parameters for a specific surface's `preset_id`.
+    #[must_use]
+    pub fn effective_weather_params_for_preset(&self, preset_id: &str) -> ResolvedWeatherParams {
+        if preset_id == self.active_bundle.preset.preset_id {
+            return self.effective_weather_params();
+        }
+        let bundle = self.bundle_for_preset(preset_id);
+        match bundle.preset.weather_mode {
+            WeatherMode::Override => ResolvedWeatherParams::from_override(&bundle.weather_override),
+            WeatherMode::Realtime => {
+                if let Some(ref reading) = self.live_weather_reading {
+                    map_wmo_to_params(reading)
+                } else if let Some(ref cache) = self.cached_location {
+                    map_location_cache_to_params(cache)
+                } else {
+                    ResolvedWeatherParams::default()
+                }
+            }
+        }
+    }
+
+    /// Resolves widgets for a specific surface (`preset_id` + optional `monitor_id`).
+    #[must_use]
+    pub fn widgets_for_surface(
+        &self,
+        preset_id: &str,
+        monitor_id: Option<&str>,
+    ) -> Vec<WidgetLayout> {
+        if preset_id == self.active_bundle.preset.preset_id {
+            select_widgets_for_monitor(&self.live_widgets, monitor_id)
+        } else {
+            let bundle = self.bundle_for_preset(preset_id);
+            select_widgets_for_monitor(&bundle.widgets, monitor_id)
+        }
     }
 
     /// Switches active preset by UUID from SQLite WAL.
@@ -339,7 +457,13 @@ impl EngineState {
 
     /// Enters `EditPreview` mode (immune to fullscreen Auto-Pause per SRS State Machine).
     pub fn enter_edit_mode(&mut self) {
+        self.enter_edit_mode_for_monitor(None);
+    }
+
+    /// Enters `EditPreview` mode optionally scoped to `monitor_id`.
+    pub fn enter_edit_mode_for_monitor(&mut self, monitor_id: Option<String>) {
         self.in_edit_preview = true;
+        self.edit_preview_monitor = monitor_id;
         self.recompute_runtime_state();
     }
 
@@ -349,6 +473,7 @@ impl EngineState {
     /// Returns an error if `commit_reload` is true and database reload fails.
     pub fn exit_edit_mode(&mut self, commit_reload: bool) -> anyhow::Result<()> {
         self.in_edit_preview = false;
+        self.edit_preview_monitor = None;
         if commit_reload {
             self.reload_from_db()?;
         } else {
@@ -360,19 +485,57 @@ impl EngineState {
     /// Applies updated watchdog flags (`paused_by_fullscreen`, `on_battery`) and recomputes
     /// `runtime_state`. Returns `true` ONLY when an observable state transition occurred.
     pub fn apply_watchdog_status(&mut self, paused_by_fullscreen: bool, on_battery: bool) -> bool {
+        self.apply_watchdog_status_multi(paused_by_fullscreen, HashSet::new(), on_battery)
+    }
+
+    /// Applies multi-monitor watchdog flags (`paused_by_fullscreen`, `paused_monitors`, `on_battery`)
+    /// and returns `true` ONLY when an observable transition occurred.
+    pub fn apply_watchdog_status_multi(
+        &mut self,
+        paused_by_fullscreen: bool,
+        paused_monitors: HashSet<String>,
+        on_battery: bool,
+    ) -> bool {
         let prev = (
             self.paused_by_fullscreen,
+            self.paused_monitors.clone(),
             self.on_battery,
             self.runtime_state,
         );
         self.paused_by_fullscreen = paused_by_fullscreen;
+        self.paused_monitors = paused_monitors;
         self.on_battery = on_battery;
         self.recompute_runtime_state();
         prev != (
             self.paused_by_fullscreen,
+            self.paused_monitors.clone(),
             self.on_battery,
             self.runtime_state,
         )
+    }
+
+    /// Returns `true` if a specific monitor surface covering `monitor_ids` should skip rendering.
+    ///
+    /// Enforces true `AutoPauseMode::PerMonitor` isolation: when Monitor 2 is covered by a
+    /// fullscreen app, Monitor 1 continues rendering smoothly!
+    #[must_use]
+    pub fn is_surface_paused(&self, monitor_ids: &[String]) -> bool {
+        if self.paused_by_user {
+            return true;
+        }
+        if self.in_edit_preview {
+            match self.edit_preview_monitor.as_deref() {
+                None => return false,
+                Some(target) if monitor_ids.iter().any(|id| id == target) => return false,
+                Some(_) => {}
+            }
+        }
+        if self.settings.autopause_mode == AutoPauseMode::PerMonitor && !monitor_ids.is_empty() {
+            return monitor_ids
+                .iter()
+                .all(|id| self.paused_monitors.contains(id));
+        }
+        self.paused_by_fullscreen
     }
 
     /// Recomputes active vs eco vs paused runtime state while enforcing `EditPreview` immunity.
@@ -483,4 +646,25 @@ fn load_active_bundle(storage: &Storage) -> anyhow::Result<(UserSettings, Preset
         .ok_or_else(|| anyhow::anyhow!("database contains zero presets after migration"))?;
     let bundle = storage.get_preset_bundle(&first.preset_id)?;
     Ok((settings, bundle))
+}
+
+fn load_referenced_bundles(
+    storage: &Storage,
+    active_bundle: &PresetBundle,
+    profiles: &[MonitorProfile],
+) -> HashMap<String, PresetBundle> {
+    let mut map = HashMap::new();
+    map.insert(
+        active_bundle.preset.preset_id.clone(),
+        active_bundle.clone(),
+    );
+    for profile in profiles {
+        if let Some(ref pid) = profile.active_preset_id
+            && !map.contains_key(pid)
+            && let Ok(bundle) = storage.get_preset_bundle(pid)
+        {
+            map.insert(pid.clone(), bundle);
+        }
+    }
+    map
 }

@@ -69,15 +69,12 @@ fn main() -> anyhow::Result<()> {
     // 5. Query unshimmed OS build and native physical monitor layout.
     let os_version = query_windows_version().context("failed querying Windows build version")?;
     let monitors = enumerate_monitors().context("failed enumerating Windows display monitors")?;
-    let primary_monitor = monitors
-        .iter()
-        .find(|m| m.is_primary)
-        .or_else(|| monitors.first())
-        .cloned()
-        .context("no active display monitor available")?;
+    if monitors.is_empty() {
+        anyhow::bail!("no active display monitor available");
+    }
 
-    // 6. Run desktop-attached wgpu + Named Pipe event loop.
-    app::run_engine(config, os_version, primary_monitor, shared_state)
+    // 6. Run desktop-attached multi-monitor wgpu + Named Pipe event loop.
+    app::run_engine(config, os_version, monitors, shared_state)
 }
 
 #[cfg(test)]

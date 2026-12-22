@@ -30,6 +30,8 @@ pub struct StudioUiState {
     pub city_query: String,
     /// Selected widget type in the Widgets inspector tab.
     pub selected_widget: WidgetType,
+    /// Optional target monitor ID for per-monitor preset assignment & Edit Overlay launch.
+    pub selected_monitor_id: Option<String>,
     /// New preset name input buffer.
     pub new_preset_name: String,
     /// Inline rename buffer for the active preset.
@@ -58,6 +60,7 @@ impl StudioUiState {
             },
             city_query: String::new(),
             selected_widget: WidgetType::Clock,
+            selected_monitor_id: None,
             new_preset_name: String::new(),
             rename_preset_buf: initial_preset_name.to_owned(),
             share_code_buf: String::new(),

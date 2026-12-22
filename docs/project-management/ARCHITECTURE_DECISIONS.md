@@ -118,3 +118,13 @@
   - Decouple drag math into `OverlayState`, delegating all conversions strictly to `aerowall_core::layout::{normalized_to_physical, physical_to_normalized, clamp_to_safe_area, snap_to_grid, detect_center_guides}` against `MonitorInfo::to_monitor_rect()`.
   - Send `EnterEditMode` on startup, stream coalesced `ApplyLiveWidgetLayout` updates during drag/toolbar edits, and guarantee a synchronous `ExitEditMode { commit_reload: true }` inside `eframe::App::on_exit` so Cancel or `Alt+F4` always reverts unsaved preview drags from SQLite and exits `EditPreview`.
 - **Consequences:** Exact `1920x1200 @ 1.50x` -> `1280x800` logical viewport parity, zero DPI drift, zero stuck `EditPreview` states, `51.89 MB` Private RAM while open (`0 MB` after close), and `#![forbid(unsafe_code)]` maintained across `aerowall-studio`.
+
+## ADR-015: Shared GPU Context Multi-Surface Renderer, Topology Hot-Plug Rebuild, Per-Monitor Auto-Pause & `EC-04` Clock Shift Detection (`TASK-5.1`)
+- **Status:** Accepted
+- **Context:** `FR-SHELL-03` requires `Independent`, `Clone`, and `Span` multi-monitor wallpaper rendering across mixed-DPI and negative-origin virtual desktop layouts with hot-plug/disconnect resilience, while `TD-01` forbids multiplying `wgpu::Device` or `glyphon::FontSystem` memory per display. `FR-SYS-03` requires true `AutoPauseMode::PerMonitor` isolation, and `EC-04` requires immediate recovery on Windows timezone or wall-clock shifts.
+- **Decision:**
+  - Add pure OS-agnostic `aerowall_core::multimonitor::{plan_surfaces, topology_fingerprint, select_widgets_for_monitor}` supporting `Independent`, `Clone`, and `Span` (handling negative virtual-desktop origins) and order-independent topology fingerprinting.
+  - Refactor `aerowall-engine` into a single `SharedGpuContext` (`wgpu::Instance`/`Device`/`Queue`, shared pipelines, `ParticleSeed` buffer, and shared `SharedTextResources` `FontSystem`/`SwashCache`/`Cache`) driving `Vec<MonitorSurface>` with strict struct drop order (`wgpu::Surface` dropped before `winit::Window`).
+  - Run `2 s` topology fingerprint diffing, per-monitor `AutoPauseMode::PerMonitor` evaluation (`paused_monitors: HashSet<String>`), and `ClockShiftDetector` (`EC-04`: timezone offset delta or `> 60 s` wall-clock jump) inside `WatchdogWorker`.
+  - Add per-monitor preset targeting (`SetActivePreset { preset_id, monitor_id }`) and `--monitor-id` Edit Overlay positioning in `aerowall-studio`.
+- **Consequences:** Adding displays reuses the single `wgpu::Device` and `FontSystem`, zero single-monitor memory regression (`131.84–134.97 MB` Private in `--release`), true per-monitor Auto-Pause isolation, and automatic `monitor_profiles` synchronization to SQLite.

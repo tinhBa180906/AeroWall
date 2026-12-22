@@ -43,10 +43,35 @@ struct PreparedTextDraw {
     color: Color,
 }
 
-/// Owns `glyphon` GPU text resources and per-widget shaped buffer cache.
+/// Shared `glyphon` / `cosmic-text` font discovery and rasterizer cache owned ONCE by
+/// `SharedGpuContext` and reused across all monitor surfaces (prevents multiplying font RAM).
+pub struct SharedTextResources {
+    pub(crate) font_system: FontSystem,
+    pub(crate) swash_cache: SwashCache,
+    pub(crate) gpu_cache: Cache,
+}
+
+impl fmt::Debug for SharedTextResources {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharedTextResources")
+            .finish_non_exhaustive()
+    }
+}
+
+impl SharedTextResources {
+    /// Discovers Windows system fonts once and creates the shared `glyphon::Cache`.
+    #[must_use]
+    pub fn new(device: &wgpu::Device) -> Self {
+        Self {
+            font_system: FontSystem::new(),
+            swash_cache: SwashCache::new(),
+            gpu_cache: Cache::new(device),
+        }
+    }
+}
+
+/// Per-surface `glyphon` GPU text atlas, viewport, and shaped buffer cache.
 pub struct WidgetRenderer {
-    font_system: FontSystem,
-    swash_cache: SwashCache,
     viewport: Viewport,
     atlas: TextAtlas,
     text_renderer: TextRenderer,
@@ -68,19 +93,17 @@ impl fmt::Debug for WidgetRenderer {
 }
 
 impl WidgetRenderer {
-    /// Initializes `glyphon` once at renderer startup (discovers Windows system fonts once).
+    /// Creates per-surface `glyphon` viewport/atlas/renderer reusing [`SharedTextResources`].
     #[must_use]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        shared_text: &SharedTextResources,
         surface_format: wgpu::TextureFormat,
         width: u32,
         height: u32,
     ) -> Self {
-        let font_system = FontSystem::new();
-        let swash_cache = SwashCache::new();
-        let gpu_cache = Cache::new(device);
-        let mut viewport = Viewport::new(device, &gpu_cache);
+        let mut viewport = Viewport::new(device, &shared_text.gpu_cache);
         viewport.update(
             queue,
             Resolution {
@@ -88,13 +111,11 @@ impl WidgetRenderer {
                 height: height.max(1),
             },
         );
-        let mut atlas = TextAtlas::new(device, queue, &gpu_cache, surface_format);
+        let mut atlas = TextAtlas::new(device, queue, &shared_text.gpu_cache, surface_format);
         let text_renderer =
             TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None);
 
         Self {
-            font_system,
-            swash_cache,
             viewport,
             atlas,
             text_renderer,
@@ -126,6 +147,7 @@ impl WidgetRenderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        shared_text: &mut SharedTextResources,
         widgets: &[WidgetLayout],
         ctx: &WidgetDataContext,
         monitor_rect: &MonitorRect,
@@ -167,12 +189,12 @@ impl WidgetRenderer {
                 let physical_size = (f32::from(layout.font_size) * dpi_scale).clamp(12.0, 480.0);
                 let line_height = physical_size * 1.25;
                 let mut buffer = Buffer::new(
-                    &mut self.font_system,
+                    &mut shared_text.font_system,
                     Metrics::new(physical_size, line_height),
                 );
                 #[allow(clippy::cast_precision_loss)]
                 buffer.set_size(
-                    &mut self.font_system,
+                    &mut shared_text.font_system,
                     Some(max_width_f32),
                     Some(self.surface_height as f32),
                 );
@@ -191,7 +213,7 @@ impl WidgetRenderer {
                     .family(family)
                     .weight(Weight(layout.font_weight));
                 buffer.set_text(
-                    &mut self.font_system,
+                    &mut shared_text.font_system,
                     &shape_key.text,
                     attrs,
                     Shaping::Advanced,
@@ -205,17 +227,17 @@ impl WidgetRenderer {
                 for line in &mut buffer.lines {
                     line.set_align(Some(align));
                 }
-                buffer.shape_until_scroll(&mut self.font_system, false);
+                buffer.shape_until_scroll(&mut shared_text.font_system, false);
 
                 let measured_size_px = measure_buffer_bounds(&buffer, line_height);
                 // Re-constrain width to measured_w so alignment inside the widget box is exact
                 // and coordinates align cleanly with `normalized_to_physical`.
                 buffer.set_size(
-                    &mut self.font_system,
+                    &mut shared_text.font_system,
                     Some(measured_size_px.0.ceil() + 4.0),
                     Some(measured_size_px.1.ceil() + 4.0),
                 );
-                buffer.shape_until_scroll(&mut self.font_system, false);
+                buffer.shape_until_scroll(&mut shared_text.font_system, false);
 
                 self.cache.insert(
                     layout.widget_id.clone(),
@@ -301,11 +323,11 @@ impl WidgetRenderer {
         if let Err(err) = self.text_renderer.prepare(
             device,
             queue,
-            &mut self.font_system,
+            &mut shared_text.font_system,
             &mut self.atlas,
             &self.viewport,
             text_areas,
-            &mut self.swash_cache,
+            &mut shared_text.swash_cache,
         ) {
             warn!("glyphon TextRenderer::prepare failed (skipping widget layer): {err}");
             self.has_prepared_areas = false;

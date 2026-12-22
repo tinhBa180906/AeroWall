@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added — Phase 5 (`TASK-5.1`)
+- Implemented `aerowall-core::multimonitor` (`plan_surfaces` for `Independent`/`Clone`/`Span` including negative monitor origins, order-independent `topology_fingerprint`, and `select_widgets_for_monitor`).
+- Refactored `aerowall-engine` to a single `SharedGpuContext` (`wgpu::Device`/`Queue` + shared `SharedTextResources` `glyphon::FontSystem`) driving `Vec<MonitorSurface>` with strict `Surface`-before-`Window` drop order, automatic `monitor_profiles` SQLite sync, `2 s` hot-plug/DPI topology rebuild, true `AutoPauseMode::PerMonitor` isolation, and `ClockShiftDetector` (`EC-04`).
+- Added per-monitor preset targeting (`SetActivePreset { preset_id, monitor_id }`) and `--monitor-id` Edit Overlay positioning (supporting negative-origin displays) in `aerowall-studio`.
+- Added `ADR-015`, synthetic mixed-DPI / `Span` / `PerMonitor` / `EC-04` test suites (63/63 workspace tests passing), and live `--release` regression verification (`STRAY_PROCESSES=0`).
+
 ### Added — Phase 4 Milestone (`TASK-4.2`)
 - Implemented `aerowall-studio::overlay_state` (`OverlayState`): headless-testable HiDPI drag math reusing `aerowall_core::layout` (`normalized_to_physical`, `physical_to_normalized`, `clamp_to_safe_area`, `snap_to_grid`, `detect_center_guides`) with Safe-Area taskbar clamping (`UC-03 A2`) and Save/Cancel SQLite fidelity (`UC-03 A1`).
 - Implemented `aerowall-studio::overlay_app` (`OverlayApp`): borderless, transparent, always-on-top `--edit-layout` overlay with subtle grid lines, Safe-Area boundary frame, Center Alignment Guides (`X=0.5`, `Y=0.5`), interactive drag bounding boxes, movable floating typography inspector with WCAG contrast warning, `Enter`/`Esc`/arrow shortcuts, and guaranteed `on_exit` `ExitEditMode { commit_reload: true }` cleanup.

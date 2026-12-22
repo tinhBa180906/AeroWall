@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use aerowall_studio::app::AeroWallStudioApp;
 use aerowall_studio::config::StudioConfig;
 use aerowall_studio::overlay_app::{
-    OverlayApp, overlay_viewport_logical_bounds, resolve_primary_monitor,
+    OverlayApp, overlay_viewport_logical_bounds, resolve_target_monitor,
 };
 use aerowall_win32::display::enable_per_monitor_dpi_awareness;
 use aerowall_win32::single_instance::{SingleInstanceAcquisition, SingleInstanceGuard};
@@ -98,7 +98,7 @@ fn run_settings_studio(config: StudioConfig) -> ExitCode {
 }
 
 fn run_transparent_overlay(config: StudioConfig) -> ExitCode {
-    let monitor = resolve_primary_monitor();
+    let monitor = resolve_target_monitor(config.monitor_id.as_deref());
     let (logical_pos, logical_size) = overlay_viewport_logical_bounds(&monitor);
 
     let options = eframe::NativeOptions {

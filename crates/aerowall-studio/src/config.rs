@@ -25,6 +25,8 @@ pub struct StudioConfig {
     pub explicit_mutex_name: bool,
     /// Launches the borderless Transparent Desktop Edit Overlay instead of Settings UI.
     pub edit_layout: bool,
+    /// Optional target monitor ID (`--monitor-id`) for monitor-targeted Edit Overlay.
+    pub monitor_id: Option<String>,
     /// Optional auto-close timer in milliseconds for automated UI smoke tests.
     pub smoke_exit_after_ms: Option<u64>,
 }
@@ -59,6 +61,7 @@ impl StudioConfig {
             mutex_name: DEFAULT_STUDIO_MUTEX_NAME.to_owned(),
             explicit_mutex_name: false,
             edit_layout: false,
+            monitor_id: None,
             smoke_exit_after_ms: None,
         };
 
@@ -80,6 +83,10 @@ impl StudioConfig {
                 }
                 "--edit-layout" => {
                     config.edit_layout = true;
+                }
+                "--monitor-id" => {
+                    let val = next_arg(args, &mut i, "--monitor-id")?;
+                    config.monitor_id = Some(val.to_owned());
                 }
                 "--smoke-exit-after-ms" => {
                     let val = next_arg(args, &mut i, "--smoke-exit-after-ms")?;
@@ -114,21 +121,29 @@ impl StudioConfig {
     }
 }
 
-/// Spawns `aerowall-studio.exe --edit-layout` propagating `--db-path` and `--pipe-name`.
+/// Spawns `aerowall-studio.exe --edit-layout` propagating `--db-path`, `--pipe-name`,
+/// and optional `--monitor-id`.
 ///
 /// # Errors
 /// Returns a human-readable error string if the current executable cannot be resolved or spawned.
-pub fn spawn_edit_overlay_process(config: &StudioConfig) -> Result<(), String> {
+pub fn spawn_edit_overlay_process(
+    config: &StudioConfig,
+    target_monitor_id: Option<&str>,
+) -> Result<(), String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("failed resolving aerowall-studio executable path: {e}"))?;
 
-    Command::new(&exe)
-        .arg("--edit-layout")
+    let mut cmd = Command::new(&exe);
+    cmd.arg("--edit-layout")
         .arg("--db-path")
         .arg(&config.db_path)
         .arg("--pipe-name")
-        .arg(&config.pipe_name)
-        .spawn()
+        .arg(&config.pipe_name);
+    if let Some(mid) = target_monitor_id.filter(|s| !s.trim().is_empty()) {
+        cmd.arg("--monitor-id").arg(mid);
+    }
+
+    cmd.spawn()
         .map_err(|e| format!("failed spawning Edit Overlay process: {e}"))?;
 
     Ok(())
