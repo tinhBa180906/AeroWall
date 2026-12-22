@@ -9,7 +9,8 @@ use aerowall_win32::display::{
     PixelRect, enable_per_monitor_dpi_awareness, enumerate_monitors, virtual_desktop_bounds,
 };
 use aerowall_win32::memory::{
-    query_current_process_memory, query_current_process_working_set_bytes,
+    query_current_process_handle_count, query_current_process_memory,
+    query_current_process_working_set_bytes, trim_current_process_working_set,
 };
 use aerowall_win32::os_version::{WindowsVersion, query_windows_version};
 use aerowall_win32::shell::{
@@ -126,6 +127,9 @@ fn enumerate_monitors_returns_valid_geometry_dpi_and_core_conversions() -> TestR
     );
     let ws_bytes = query_current_process_working_set_bytes()?;
     assert!(ws_bytes > 0, "expected positive process working set bytes");
+    let handle_count = query_current_process_handle_count()?;
+    assert!(handle_count > 0, "expected positive process handle count");
+    trim_current_process_working_set()?;
 
     let monitors = enumerate_monitors()?;
     assert_ne!(monitors.len(), 0);
