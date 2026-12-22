@@ -79,3 +79,47 @@ pub fn query_current_process_memory() -> Win32Result<ProcessMemoryMetrics> {
 pub fn query_current_process_working_set_bytes() -> Win32Result<u64> {
     Ok(query_current_process_memory()?.working_set_bytes)
 }
+
+/// Queries the open Win32 kernel handle count for the current process via `GetProcessHandleCount`.
+///
+/// # Errors
+/// Returns [`crate::error::Win32Error::OsApi`] if the Win32 call fails.
+#[cfg(windows)]
+pub fn query_current_process_handle_count() -> Win32Result<u32> {
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+
+    use crate::error::Win32Error;
+
+    let mut count: u32 = 0;
+    // SAFETY: `GetCurrentProcess()` returns the current process pseudo-handle and `count`
+    // is a valid stack-allocated `u32` out-pointer.
+    unsafe { GetProcessHandleCount(GetCurrentProcess(), &raw mut count) }
+        .map_err(|err| Win32Error::from_windows_err("GetProcessHandleCount", &err))?;
+
+    Ok(count)
+}
+
+/// Hints Windows to trim unused initialization/shader-compiler pages from the current process
+/// working set via `K32EmptyWorkingSet` without freeing any live allocations (`TD-01`).
+///
+/// # Errors
+/// Returns [`crate::error::Win32Error::OsApi`] if the Win32 call fails.
+#[cfg(windows)]
+pub fn trim_current_process_working_set() -> Win32Result<()> {
+    use windows::Win32::Foundation::GetLastError;
+    use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+
+    use crate::error::Win32Error;
+
+    // SAFETY: `GetCurrentProcess()` returns the valid current-process pseudo-handle;
+    // `K32EmptyWorkingSet` safely trims resident working-set pages back to the OS standby list.
+    let ok = unsafe { K32EmptyWorkingSet(GetCurrentProcess()) };
+    if !ok.as_bool() {
+        // SAFETY: Read thread-local Win32 error set by `K32EmptyWorkingSet`.
+        let code = unsafe { GetLastError() }.0;
+        return Err(Win32Error::from_win32_code("K32EmptyWorkingSet", code));
+    }
+
+    Ok(())
+}

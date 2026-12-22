@@ -8,7 +8,10 @@ use aerowall_core::ipc::EngineRuntimeState;
 use aerowall_core::layout::MonitorRect;
 use aerowall_core::multimonitor::{SurfacePlanEntry, plan_surfaces};
 use aerowall_win32::display::{MonitorInfo, PixelRect, enumerate_monitors};
-use aerowall_win32::memory::query_current_process_memory;
+use aerowall_win32::memory::{
+    query_current_process_handle_count, query_current_process_memory,
+    trim_current_process_working_set,
+};
 use aerowall_win32::os_version::WindowsVersion;
 use aerowall_win32::shell::{
     AttachedWallpaperState, WallpaperAttachStrategy, inspect_desktop_hierarchy, is_window_valid,
@@ -91,6 +94,7 @@ struct EngineApp {
     session: Option<ActiveDesktopSession>,
     startup_error: Option<anyhow::Error>,
     shutting_down: bool,
+    trimmed_while_paused: bool,
 }
 
 impl EngineApp {
@@ -121,6 +125,9 @@ impl EngineApp {
         let adapter = gpu.adapter_info();
         let format = gpu.surface_format();
         let (ws_mb, priv_mb) = current_memory_mb();
+        let _ = trim_current_process_working_set();
+        let (post_trim_ws_mb, post_trim_priv_mb) = current_memory_mb();
+        let handles = query_current_process_handle_count().unwrap_or(0);
 
         info!(
             os_build = self.os_version.build,
@@ -130,8 +137,11 @@ impl EngineApp {
             gpu_backend = ?adapter.backend,
             surface_format = ?format,
             particle_capacity = PARTICLE_COUNT,
+            handle_count = handles,
             working_set_mb = format_args!("{ws_mb:.2}"),
             private_usage_mb = format_args!("{priv_mb:.2}"),
+            post_trim_working_set_mb = format_args!("{post_trim_ws_mb:.2}"),
+            post_trim_private_usage_mb = format_args!("{post_trim_priv_mb:.2}"),
             "aerowall-engine attached and shared GPU renderer initialized"
         );
 
@@ -214,6 +224,7 @@ impl EngineApp {
             self.proxy.clone(),
             weather_wake,
             watchdog_wake,
+            !self.config.no_tray,
         )
         .context("failed to start Named Pipe IPC server")?;
 
@@ -310,7 +321,8 @@ impl EngineApp {
         let (created_gpu, mut renderer) = if let Some(gpu) = existing_gpu {
             (None, gpu.create_surface_renderer(&window)?)
         } else {
-            let (gpu, first_renderer) = SharedGpuContext::new_with_first_surface(&window)?;
+            let (gpu, first_renderer) =
+                SharedGpuContext::new_with_first_surface(&window, self.config.graphics_backend)?;
             (Some(gpu), first_renderer)
         };
 
@@ -423,7 +435,9 @@ impl EngineApp {
         self.shutting_down = true;
 
         let (ws_mb, priv_mb) = current_memory_mb();
+        let handles = query_current_process_handle_count().unwrap_or(0);
         info!(
+            handle_count = handles,
             working_set_mb = format_args!("{ws_mb:.2}"),
             private_usage_mb = format_args!("{priv_mb:.2}"),
             "shutting down aerowall-engine cleanly"
@@ -858,9 +872,22 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
         };
 
         if all_paused || target_fps == 0 {
+            if !self.trimmed_while_paused {
+                self.trimmed_while_paused = true;
+                let _ = trim_current_process_working_set();
+                let (ws_mb, priv_mb) = current_memory_mb();
+                let handles = query_current_process_handle_count().unwrap_or(0);
+                info!(
+                    handle_count = handles,
+                    paused_trim_working_set_mb = format_args!("{ws_mb:.2}"),
+                    paused_trim_private_usage_mb = format_args!("{priv_mb:.2}"),
+                    "trimmed working set while engine is Paused"
+                );
+            }
             event_loop.set_control_flow(ControlFlow::Wait);
             return;
         }
+        self.trimmed_while_paused = false;
 
         let Some(session) = self.session.as_mut() else {
             return;
@@ -917,6 +944,7 @@ pub fn run_engine(
         session: None,
         startup_error: None,
         shutting_down: false,
+        trimmed_while_paused: false,
     };
 
     event_loop

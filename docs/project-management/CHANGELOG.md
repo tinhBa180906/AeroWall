@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conv
 
 ## [Unreleased]
 
+### Added & Optimized — Phase 5 QA & `TD-01` Resolution (`TASK-5.2`)
+- Added `aerowall-win32::memory::{query_current_process_handle_count, trim_current_process_working_set}` (`GetProcessHandleCount` + `K32EmptyWorkingSet`).
+- Added `--graphics-backend <auto|dx12|vulkan|gl>` to `aerowall-engine`, benchmarked `DX12` vs `Vulkan` vs `GL` in `--release`, adopted `GL → Vulkan → DX12` `Auto` priority (`-57.2%` Private RAM: `133.30 MB → 57.11 MB` with `Rgba8UnormSrgb` intact), and wired startup + pause working-set trimming (`8.28–11.43 MB` resident Working Set).
+- Hardened `spawn_studio_app` with `Stdio::null()` and headless `--no-tray` spawn guard.
+- Added `qa_nfr_and_edge_cases` (`EC-05` dual-launch `75.14 ms` exit + 50-cycle live IPC soak `0.15 ms` avg / `0.32 ms` p95 / `274.02 ms` cold start, 65/65 workspace tests passing).
+- Authored `docs/project-management/QA_VERIFICATION_REPORT.md`, added `ADR-016`, resolved `TD-01` in `RISK_REGISTER.md`, and completed 100% RTM audit.
+
 ### Added — Phase 5 (`TASK-5.1`)
 - Implemented `aerowall-core::multimonitor` (`plan_surfaces` for `Independent`/`Clone`/`Span` including negative monitor origins, order-independent `topology_fingerprint`, and `select_widgets_for_monitor`).
 - Refactored `aerowall-engine` to a single `SharedGpuContext` (`wgpu::Device`/`Queue` + shared `SharedTextResources` `glyphon::FontSystem`) driving `Vec<MonitorSurface>` with strict `Surface`-before-`Window` drop order, automatic `monitor_profiles` SQLite sync, `2 s` hot-plug/DPI topology rebuild, true `AutoPauseMode::PerMonitor` isolation, and `ClockShiftDetector` (`EC-04`).

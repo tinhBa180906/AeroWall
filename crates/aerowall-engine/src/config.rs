@@ -30,6 +30,20 @@ pub enum ArtStylePreview {
     Pixel,
 }
 
+/// Graphics backend selection preference (`--graphics-backend`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GraphicsBackendPreference {
+    /// Automatic priority fallback chain (`TD-01` tuned).
+    #[default]
+    Auto,
+    /// Force DirectX 12 (`wgpu::Backends::DX12`).
+    Dx12,
+    /// Force Vulkan (`wgpu::Backends::VULKAN`).
+    Vulkan,
+    /// Force OpenGL (`wgpu::Backends::GL`).
+    Gl,
+}
+
 /// Runtime configuration parsed from CLI flags and `%LOCALAPPDATA%\AeroWall`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EngineConfig {
@@ -49,6 +63,8 @@ pub struct EngineConfig {
     pub weather_preview: Option<WeatherPreview>,
     /// Optional non-persisted art style preview override (`--art-style-preview`).
     pub art_style_preview: Option<ArtStylePreview>,
+    /// Preferred `wgpu` graphics backend (`auto|dx12|vulkan|gl`).
+    pub graphics_backend: GraphicsBackendPreference,
     /// Disables Windows System Tray icon creation (useful for headless/CI smoke tests).
     pub no_tray: bool,
 }
@@ -86,6 +102,7 @@ impl EngineConfig {
             smoke_exit_after_ms: None,
             weather_preview: None,
             art_style_preview: None,
+            graphics_backend: GraphicsBackendPreference::Auto,
             no_tray: false,
         };
 
@@ -147,6 +164,18 @@ impl EngineConfig {
                             bail!("invalid --art-style-preview '{other}' (expected minimal|pixel)")
                         }
                     });
+                }
+                "--graphics-backend" => {
+                    let val = next_arg(args, &mut i, "--graphics-backend")?;
+                    config.graphics_backend = match val.to_ascii_lowercase().as_str() {
+                        "auto" => GraphicsBackendPreference::Auto,
+                        "dx12" => GraphicsBackendPreference::Dx12,
+                        "vulkan" => GraphicsBackendPreference::Vulkan,
+                        "gl" => GraphicsBackendPreference::Gl,
+                        other => bail!(
+                            "invalid --graphics-backend '{other}' (expected auto|dx12|vulkan|gl)"
+                        ),
+                    };
                 }
                 "--no-tray" => {
                     config.no_tray = true;

@@ -13,6 +13,7 @@ use chrono::{Local, Timelike};
 use tracing::{info, warn};
 use winit::window::Window;
 
+use crate::config::GraphicsBackendPreference;
 use crate::renderer::background::load_background_image;
 use crate::renderer::transition::InterpolatedWeather;
 use crate::renderer::widget_format::WidgetDataContext;
@@ -263,8 +264,10 @@ impl SharedGpuContext {
     #[allow(clippy::too_many_lines)]
     pub fn new_with_first_surface(
         first_window: &Arc<Window>,
+        backend_pref: GraphicsBackendPreference,
     ) -> anyhow::Result<(Self, WallpaperSurfaceRenderer)> {
-        let (instance, surface, adapter) = create_instance_surface_and_adapter(first_window)?;
+        let (instance, surface, adapter) =
+            create_instance_surface_and_adapter(first_window, backend_pref)?;
         let adapter_info = adapter.get_info();
 
         let (device, queue) = pollster::block_on(adapter.request_device(
@@ -850,14 +853,22 @@ fn create_atmosphere_bind_group(
 
 fn create_instance_surface_and_adapter(
     window: &Arc<Window>,
+    backend_pref: GraphicsBackendPreference,
 ) -> anyhow::Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter)> {
-    let backend_order = [
-        wgpu::Backends::DX12,
-        wgpu::Backends::VULKAN,
-        wgpu::Backends::GL,
-    ];
+    let backend_order: &[wgpu::Backends] = match backend_pref {
+        // Empirical TD-01 benchmark (ADR-016): GL cuts PrivateUsage by 57% vs DX12 (57 MB vs 133 MB)
+        // while preserving sRGB (`Rgba8UnormSrgb`) and full 2,400-particle + glyphon rendering.
+        GraphicsBackendPreference::Auto => &[
+            wgpu::Backends::GL,
+            wgpu::Backends::VULKAN,
+            wgpu::Backends::DX12,
+        ],
+        GraphicsBackendPreference::Dx12 => &[wgpu::Backends::DX12],
+        GraphicsBackendPreference::Vulkan => &[wgpu::Backends::VULKAN],
+        GraphicsBackendPreference::Gl => &[wgpu::Backends::GL],
+    };
 
-    for backends in backend_order {
+    for &backends in backend_order {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends,
             ..wgpu::InstanceDescriptor::default()
@@ -876,5 +887,5 @@ fn create_instance_surface_and_adapter(
         }
     }
 
-    bail!("failed to find a compatible wgpu adapter across DX12, Vulkan, and GL backends")
+    bail!("failed to find a compatible wgpu adapter for preference {backend_pref:?}")
 }
