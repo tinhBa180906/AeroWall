@@ -202,6 +202,31 @@ fn separate_overlay_mutex_avoids_collision_with_studio_settings() {
         custom_cfg.effective_mutex_name(),
         r"Local\CustomOverlayTest"
     );
+
+    let mon_cfg = StudioConfig::parse_args(&[
+        "--edit-layout".to_owned(),
+        "--monitor-id".to_owned(),
+        r"\\.\DISPLAY2".to_owned(),
+    ])
+    .expect("monitor-id cfg");
+    assert_eq!(mon_cfg.monitor_id.as_deref(), Some(r"\\.\DISPLAY2"));
+
+    // Verify negative-origin secondary monitor logical viewport math (left = -2560 @ 1.25x -> -2048.0).
+    let left_secondary = MonitorInfo {
+        monitor_id: r"\\.\DISPLAY2".to_owned(),
+        device_name: r"\\.\DISPLAY2".to_owned(),
+        bounds: PixelRect::new(-2560, 0, 0, 1440),
+        work_area: PixelRect::new(-2560, 0, 0, 1390),
+        dpi_x: 120,
+        dpi_y: 120,
+        dpi_scale: 1.25,
+        is_primary: false,
+    };
+    let (neg_pos, neg_size) = overlay_viewport_logical_bounds(&left_secondary);
+    assert!((neg_pos[0] - (-2048.0)).abs() < 1e-3);
+    assert!((neg_pos[1] - 0.0).abs() < 1e-3);
+    assert!((neg_size[0] - 2048.0).abs() < 1e-3);
+    assert!((neg_size[1] - 1152.0).abs() < 1e-3);
 }
 
 #[test]
