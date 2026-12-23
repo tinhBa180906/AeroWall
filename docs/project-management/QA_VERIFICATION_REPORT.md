@@ -58,8 +58,22 @@ Workload: `aerowall-engine.exe --weather-preview storm --time-override-hours 17.
   - Production `https_only(false)` calls: **`0`**
   - `unsafe {` blocks outside `aerowall-win32`: **`0`** (`#![forbid(unsafe_code)]` enforced on `core`, `engine`, `studio`)
   - Stray `aerowall-engine` / `aerowall-studio` processes post-test: **`0`**
-- **Automated Workspace Test Suite:** **`65 passed, 0 failed`**
+- **Automated Workspace Test Suite:** **`66 passed, 0 failed`** (updated in `HOTFIX-1.0.1`)
   - `aerowall-core`: 22 passed
   - `aerowall-engine`: 19 passed
-  - `aerowall-studio`: 10 passed
-  - `aerowall-win32`: 14 passed
+  - `aerowall-studio`: 10 passed (includes `build_dark_visuals` regression check)
+  - `aerowall-win32`: 15 passed (includes `compute_wallpaper_styles_sets_child_and_24h2_layered_flags`)
+
+---
+
+## 5. `HOTFIX-1.0.1` Live Pixel & Compositor Verification Addendum (`2026-12-23`, `ADR-017`)
+
+Live production testing on Windows 11 24H2 (`Build 26100.10248`, `1920x1200 @ 1.50x`, `Intel(R) UHD Graphics`) identified that `GL` (`WGL`) and `Vulkan` (`WSI`) fail to composite visible frames under `Progman` (`WS_EX_NOREDIRECTIONBITMAP`) despite returning `Ok` on swapchain present, and that `egui 0.31` Light-Mode system theme could reset Studio's `CentralPanel` to white. Both defects were fixed and verified via live pixel sampling on `dist/AeroWall-v1.0.1-win64/`:
+
+- **BUG-01 (`aerowall-engine.exe` on Windows 11 24H2, `Auto` → `DX12`):**
+  - `Progman` Z-order verified live: `Z[0] SHELLDLL_DefView` (desktop icons on top) → `Z[3] AeroWall Surface [\\.\DISPLAY1]` (`style=0x56000000`, `ex=0x8080090`, `vis=True`, `rect=0,0,1920,1200`) → `Z[4] WorkerW` (raised desktop background underneath).
+  - Desktop patch pixel delta (`900..1200, 300..500`, `--weather-preview storm --time-override-hours 17.5`): `BASELINE_DESKTOP_RGB = (100.0, 74.2, 51.6)` → `ENGINE_ACTIVE_RGB = (172.9, 176.4, 184.7)`, **`L1_DELTA = 308.2`** (live atmospheric sky + clouds + rain + widgets visible).
+  - Memory & handles (`DX12` + `K32EmptyWorkingSet`): `post_trim_working_set_mb = 0.11`, steady-state active `working_set_mb = 16.63` (`< 40 MB` `NFR-PERF-01`), `private_usage_mb = 131.82–135.00`, `handle_count = 370 → 384`, `STRAY_PROCESSES = 0`.
+- **BUG-02 (`aerowall-studio.exe` Dark Theme via `PrintWindow`):**
+  - `STUDIO_BOTTOM_RIGHT_RGB = (15, 21, 34)` (exact `PANEL_BG`), `STUDIO_CENTER_RGB = (22, 30, 46)` (exact `CARD_BG` full-width card), `STUDIO_MEAN_RGB = (22.4, 30.7, 46.0)`.
+  - Pixel breakdown (`132,288` interior samples): **`dark_slate = 96.6%`**, **`white_bg = 0.3%`**, **`light_text_px = 948`**, **`accent_px = 268`**, `private_usage_mb = 51.46` (released `100%` on exit), `STRAY_PROCESSES = 0`.

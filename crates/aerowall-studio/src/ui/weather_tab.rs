@@ -12,7 +12,7 @@ use crate::controller::{StudioController, format_rgb_hex, parse_hex_rgb};
 use crate::geocoding::{GeocodingDebouncer, GeocodingWorker};
 use crate::ipc_client::StudioIpcClient;
 use crate::ui::StudioUiState;
-use crate::ui::theme::{ACCENT, STATUS_ERR, STATUS_OK, card_frame};
+use crate::ui::theme::{ACCENT, STATUS_ERR, STATUS_OK, full_width_card};
 
 /// Renders the **Weather & Scene** tab.
 #[allow(clippy::too_many_lines)]
@@ -25,7 +25,7 @@ pub fn show(
     state: &mut StudioUiState,
 ) {
     // 1. Weather Mode + Real-Time City Search Card
-    card_frame().show(ui, |ui| {
+    full_width_card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Weather Mode").strong().size(15.0));
             ui.add_space(12.0);
@@ -149,7 +149,7 @@ pub fn show(
 
     // 2. Basic Scene Presets & Primary Sliders (RISK-03 Basic Layer)
     let mut override_changed = false;
-    card_frame().show(ui, |ui| {
+    full_width_card(ui, |ui| {
         ui.label(
             RichText::new("Quick Weather Scenes (Manual Override)")
                 .strong()
@@ -218,7 +218,7 @@ pub fn show(
     ui.add_space(10.0);
 
     // 3. Collapsible Advanced Atmosphere, Art Style & Custom Background (RISK-03 Advanced Layer)
-    card_frame().show(ui, |ui| {
+    full_width_card(ui, |ui| {
         egui::CollapsingHeader::new(
             RichText::new("Advanced Atmosphere, Art Style & Custom Background")
                 .strong()

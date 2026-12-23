@@ -12,7 +12,7 @@ use crate::controller::{
 };
 use crate::ipc_client::StudioIpcClient;
 use crate::ui::StudioUiState;
-use crate::ui::theme::{ACCENT, STATUS_WARN, card_frame};
+use crate::ui::theme::{ACCENT, STATUS_WARN, full_width_card};
 
 /// Renders the **Widgets** inspector tab.
 #[allow(clippy::too_many_lines)]
@@ -24,7 +24,7 @@ pub fn show(
     state: &mut StudioUiState,
 ) {
     // 1. Selector + Edit Overlay Launcher
-    card_frame().show(ui, |ui| {
+    full_width_card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Widget Inspector").strong().size(15.0));
             ui.add_space(10.0);
@@ -81,7 +81,7 @@ pub fn show(
         .iter_mut()
         .find(|w| w.widget_type == state.selected_widget)
     else {
-        card_frame().show(ui, |ui| {
+        full_width_card(ui, |ui| {
             ui.label("Selected widget is not present in this preset.");
         });
         return;
@@ -89,7 +89,7 @@ pub fn show(
 
     let mut changed = false;
 
-    card_frame().show(ui, |ui| {
+    full_width_card(ui, |ui| {
         changed |= ui.checkbox(&mut widget.enabled, "Enable Widget").changed();
         ui.separator();
 
@@ -104,7 +104,9 @@ pub fn show(
                     changed |= ui
                         .selectable_value(&mut widget.time_format, TimeFormat::H12, "12-Hour")
                         .changed();
-                    changed |= ui.checkbox(&mut widget.show_seconds, "Show Seconds").changed();
+                    changed |= ui
+                        .checkbox(&mut widget.show_seconds, "Show Seconds")
+                        .changed();
                 });
             }
             WidgetType::Date => {

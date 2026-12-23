@@ -78,35 +78,76 @@ pub fn select_strategy(
     }
 }
 
+/// Pure bitmask calculator for desktop wallpaper window styles (`EC-01` & 24H2 Raised Desktop).
+///
+/// Strips `WS_POPUP` and window chrome (`WS_CAPTION`, `WS_THICKFRAME`, `WS_BORDER`, etc.),
+/// enforces `WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN`, strips `WS_EX_APPWINDOW`,
+/// applies `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, and adds `WS_EX_LAYERED` on Windows 11 24H2+.
 #[cfg(windows)]
-fn apply_wallpaper_window_styles(hwnd: windows::Win32::Foundation::HWND) {
+#[must_use]
+pub fn compute_wallpaper_styles(
+    current_style: isize,
+    current_ex_style: isize,
+    is_24h2_raised: bool,
+) -> (isize, isize) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_CAPTION, WS_CHILD,
-        WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-        WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+        WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME,
+        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX,
+        WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
     };
 
-    // SAFETY: `hwnd` is a valid caller-owned window handle.
-    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
     #[allow(clippy::cast_possible_wrap)]
-    let new_ex = (ex_style | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize))
-        & !(WS_EX_APPWINDOW.0 as isize);
-    // SAFETY: Updating extended styles on `hwnd` to survive `Win+D` / `Win+Tab` (`EC-01`).
-    let _ = unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex) };
-
-    // SAFETY: Reading base window style on `hwnd`.
-    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
-    #[allow(clippy::cast_possible_wrap)]
-    let strip_mask = (WS_POPUP.0
+    let strip_style = (WS_POPUP.0
         | WS_CAPTION.0
+        | WS_BORDER.0
+        | WS_DLGFRAME.0
         | WS_THICKFRAME.0
         | WS_MINIMIZEBOX.0
         | WS_MAXIMIZEBOX.0
         | WS_SYSMENU.0) as isize;
     #[allow(clippy::cast_possible_wrap)]
-    let new_style = (style & !strip_mask) | (WS_CHILD.0 as isize);
+    let add_style = (WS_CHILD.0 | WS_VISIBLE.0 | WS_CLIPSIBLINGS.0 | WS_CLIPCHILDREN.0) as isize;
+    let new_style = (current_style & !strip_style) | add_style;
+
+    #[allow(clippy::cast_possible_wrap)]
+    let mut add_ex = (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as isize;
+    if is_24h2_raised {
+        #[allow(clippy::cast_possible_wrap)]
+        {
+            add_ex |= WS_EX_LAYERED.0 as isize;
+        }
+    }
+    #[allow(clippy::cast_possible_wrap)]
+    let new_ex = (current_ex_style | add_ex) & !(WS_EX_APPWINDOW.0 as isize);
+
+    (new_style, new_ex)
+}
+
+#[cfg(windows)]
+fn apply_wallpaper_window_styles(hwnd: windows::Win32::Foundation::HWND, is_24h2_raised: bool) {
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes,
+        SetWindowLongPtrW,
+    };
+
+    // SAFETY: `hwnd` is a valid caller-owned window handle.
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+    // SAFETY: `hwnd` is a valid caller-owned window handle.
+    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+    let (new_style, new_ex) = compute_wallpaper_styles(style, ex_style, is_24h2_raised);
+
+    // SAFETY: Updating extended styles on `hwnd` to survive `Win+D` / `Win+Tab` (`EC-01`)
+    // and enable 24H2 `Progman` layered composition when required.
+    let _ = unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex) };
     // SAFETY: Converting `hwnd` to a borderless `WS_CHILD` before `SetParent`.
     let _ = unsafe { SetWindowLongPtrW(hwnd, GWL_STYLE, new_style) };
+
+    if is_24h2_raised {
+        // SAFETY: `hwnd` has `WS_EX_LAYERED`; setting full opacity (`255`) ensures DWM
+        // composites the DXGI flip-model surface cleanly under 24H2 `Progman`.
+        let _ = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA) };
+    }
 }
 
 #[cfg(windows)]
@@ -174,7 +215,7 @@ impl WallpaperAttachStrategy for LegacyWorkerWStrategy {
         let hwnd = isize_to_hwnd(wallpaper_hwnd);
         let host = isize_to_hwnd(host_raw);
 
-        apply_wallpaper_window_styles(hwnd);
+        apply_wallpaper_window_styles(hwnd, false);
 
         // SAFETY: Both `hwnd` and `host` are valid Win32 HWNDs.
         let _ = unsafe { SetParent(hwnd, host) };
@@ -229,7 +270,7 @@ impl WallpaperAttachStrategy for Win11_24H2RaisedDesktopStrategy {
         let progman = isize_to_hwnd(hierarchy.progman);
         let hwnd = isize_to_hwnd(wallpaper_hwnd);
 
-        apply_wallpaper_window_styles(hwnd);
+        apply_wallpaper_window_styles(hwnd, true);
 
         // SAFETY: Parenting `hwnd` directly to `Progman` for Windows 11 24H2+ Raised Desktop.
         let _ = unsafe { SetParent(hwnd, progman) };

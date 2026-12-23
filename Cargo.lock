@@ -26,7 +26,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aerowall-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -41,7 +41,7 @@ dependencies = [
 
 [[package]]
 name = "aerowall-engine"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aerowall-core",
  "aerowall-win32",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "aerowall-studio"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aerowall-core",
  "aerowall-win32",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "aerowall-win32"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aerowall-core",
  "thiserror 2.0.21",

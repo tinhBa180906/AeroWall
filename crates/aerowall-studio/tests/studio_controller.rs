@@ -334,4 +334,17 @@ fn cli_config_parses_edit_layout_and_smoke_flags() {
     assert_eq!(cfg.mutex_name, r"Local\CustomMutex");
     assert!(cfg.edit_layout);
     assert_eq!(cfg.smoke_exit_after_ms, Some(1800));
+
+    // Verify HOTFIX-1.0.1 locked dark theme visuals (dark slate panel + light text).
+    let visuals = aerowall_studio::ui::theme::build_dark_visuals();
+    assert!(visuals.dark_mode);
+    assert_eq!(visuals.panel_fill, aerowall_studio::ui::theme::PANEL_BG);
+    assert_eq!(
+        visuals.override_text_color,
+        Some(aerowall_studio::ui::theme::TEXT_PRIMARY)
+    );
+    assert!(
+        visuals.panel_fill.r() < 40 && visuals.panel_fill.g() < 40 && visuals.panel_fill.b() < 50
+    );
+    assert!(visuals.widgets.noninteractive.fg_stroke.color.r() > 200);
 }
