@@ -69,6 +69,9 @@ pub fn format_date_safe(now_local: DateTime<Local>, pattern: &str) -> String {
 }
 
 /// Formats temperature (`°C` / `°F`), condition summary, and optional city name cleanly.
+///
+/// Omits placeholder `"--°C"` when `temp_c` is `None` (e.g. Manual Override mode without
+/// a selected city) so the desktop badge displays a crisp condition label instead.
 #[must_use]
 pub fn format_weather_badge(
     temp_c: Option<f32>,
@@ -80,26 +83,34 @@ pub fn format_weather_badge(
         (Some(c), TempUnit::C) if c.is_finite() => {
             #[allow(clippy::cast_possible_truncation)]
             let rounded = c.round() as i32;
-            format!("{rounded}°C")
+            Some(format!("{rounded}°C"))
         }
         (Some(c), TempUnit::F) if c.is_finite() => {
             #[allow(clippy::cast_possible_truncation)]
             let rounded = (c * 9.0 / 5.0 + 32.0).round() as i32;
-            format!("{rounded}°F")
+            Some(format!("{rounded}°F"))
         }
-        (None | Some(_), TempUnit::C) => "--°C".to_owned(),
-        (None | Some(_), TempUnit::F) => "--°F".to_owned(),
+        _ => None,
     };
 
     let cond = condition_label.trim();
     let city = city_name.map(str::trim).filter(|s| !s.is_empty());
 
-    match (city, cond.is_empty()) {
-        (Some(c), false) => format!("{c} · {temp_str} · {cond}"),
-        (Some(c), true) => format!("{c} · {temp_str}"),
-        (None, false) => format!("{temp_str} · {cond}"),
-        (None, true) => temp_str,
+    let mut parts: Vec<&str> = Vec::with_capacity(3);
+    if let Some(c) = city {
+        parts.push(c);
     }
+    if let Some(ref t) = temp_str {
+        parts.push(t.as_str());
+    }
+    if !cond.is_empty() {
+        parts.push(cond);
+    }
+
+    if parts.is_empty() {
+        return "Clear".to_owned();
+    }
+    parts.join(" · ")
 }
 
 /// Parses a `#RRGGBB` color string and `opacity` (`0.1..=1.0`) into `[r, g, b, a]` bytes,

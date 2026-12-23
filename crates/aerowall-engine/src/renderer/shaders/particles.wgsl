@@ -1,7 +1,9 @@
-// AeroWall Phase 2 — Pass 2: Stateless GPU-Instanced Rain & Snow Particle System
-// Supports up to 2,400 simultaneous particles with zero per-frame CPU updates,
-// parallax depth layers, wind-slanted rain streaks, gently swaying snowflakes,
-// and pixel-grid snapping in PIXEL_ART mode.
+// AeroWall v1.1.0 — Pass 2b (Native Resolution): Stratified 3-Layer Depth-of-Field
+// Rain & Snow Particle System (GPU-Instanced, 0 CPU Per-Frame Updates).
+// - Snow: ~60% delicate far mist flakes, ~33% mid flakes with dual-frequency organic drift,
+//   ~7% sparse softly-defocused foreground bokeh flakes (zero polka-dot clutter!).
+// - Rain: slender velocity-aligned tapered streaks with soft horizon fade.
+// - PIXEL_ART: crisp retro 240p quantization preserved.
 
 struct WeatherUniforms {
     time_seconds: f32,
@@ -36,6 +38,7 @@ struct VertexOut {
     @location(0) local_uv: vec2<f32>,
     @location(1) alpha: f32,
     @location(2) is_snow: f32,
+    @location(3) depth: f32,
 };
 
 @vertex
@@ -60,7 +63,7 @@ fn vs_main(
         corner = vec2<f32>(-1.0, 1.0);
     }
 
-    // Proportional rain vs snow split across all 2,400 GPU instances (zero CPU work)
+    // Proportional rain vs snow split across GPU instances (zero CPU work)
     let total_precip = max(u.rain_intensity + u.snow_intensity, 0.0001);
     let rain_frac = clamp(u.rain_intensity / total_precip, 0.0, 1.0);
     let slot_hash = ((inst_id * 2654435761u) >> 22u) & 1023u;
@@ -68,40 +71,79 @@ fn vs_main(
 
     let depth = clamp(seed.depth, 0.15, 1.0);
     let slant = sin(u.wind_angle_rad);
-    let aspect = u.resolution.x / max(u.resolution.y, 1.0);
+    let res_x = max(u.resolution.x, 1.0);
+    let res_y = max(u.resolution.y, 1.0);
+    let aspect = res_x / res_y;
 
     var pos_x = seed.seed_x;
     var pos_y = seed.seed_y;
-    var half_w = 0.0012;
-    var half_h = 0.020;
-    var alpha = 0.35;
+    var half_w = 0.001;
+    var half_h = 0.015;
+    var alpha = 0.30;
     var rot_angle = 0.0;
     var is_snow_flag = 0.0;
 
     if (is_rain_slot) {
-        // Fast downward rain streak with depth parallax & wind drift
-        let fall_speed = (0.75 + 1.15 * depth) * (1.0 + u.wind_speed * 0.35);
-        let drift_x = slant * fall_speed * 0.55;
+        // Slender, velocity-aligned rain streaks stratified across depth
+        let fall_speed = (0.68 + 1.20 * depth) * (1.0 + u.wind_speed * 0.35);
+        let drift_x = slant * fall_speed * 0.48;
         pos_y = fract(seed.seed_y - u.time_seconds * fall_speed);
         pos_x = fract(seed.seed_x + u.time_seconds * drift_x);
 
-        half_w = (0.0007 + 0.0009 * depth) / max(aspect, 0.5);
-        half_h = 0.016 + 0.026 * depth;
-        alpha = (0.18 + 0.42 * depth) * clamp(u.rain_intensity * 1.15, 0.0, 1.0);
-        rot_angle = u.wind_angle_rad * 0.85;
+        // Pixel-calibrated slender raindrop dimensions (1.0-1.6 px wide, 14-38 px tall)
+        let px_w = mix(0.85, 1.55, depth);
+        let px_h = mix(14.0, 38.0, depth);
+        half_w = (px_w * 0.5) / res_x;
+        half_h = (px_h * 0.5) / res_y;
+
+        // Soften rain near the very bottom horizon for natural mist integration
+        let horizon_fade = smoothstep(0.0, 0.10, pos_y);
+        let base_alpha = mix(0.14, 0.44, depth);
+        alpha = base_alpha * horizon_fade * clamp(0.45 + u.rain_intensity * 0.65, 0.0, 1.0);
+
+        // Align strictly to actual screen-space velocity vector
+        rot_angle = atan2(drift_x * aspect, fall_speed);
         is_snow_flag = 0.0;
     } else {
-        // Soft swaying snowflake with gentle wind drift
-        let fall_speed = (0.06 + 0.14 * depth) * (1.0 + u.wind_speed * 0.25);
-        let sway = sin(u.time_seconds * (1.1 + depth * 1.4) + seed.phase) * 0.018 * depth;
-        let drift_x = slant * (0.04 + 0.12 * u.wind_speed) * depth;
+        // 3-Layer Depth-of-Field Snowflakes:
+        // Far (0.15..0.42), Mid (0.42..0.78), Foreground Bokeh (0.78..1.00)
+        let is_bokeh = depth > 0.78;
+        let is_mid = depth > 0.42 && !is_bokeh;
+
+        let fall_speed = (0.032 + 0.095 * depth * depth) * (1.0 + u.wind_speed * 0.25);
+        // Dual-frequency organic sway so each flake follows a unique gentle turbulence path
+        let sway_1 = sin(u.time_seconds * (0.65 + depth * 0.85) + seed.phase);
+        let sway_2 = sin(u.time_seconds * (1.35 + depth * 0.55) + seed.phase * 2.31) * 0.42;
+        let sway = (sway_1 + sway_2) * (0.008 + 0.016 * depth);
+        let drift_x = slant * (0.025 + 0.085 * u.wind_speed) * (0.4 + 0.6 * depth);
+
         pos_y = fract(seed.seed_y - u.time_seconds * fall_speed);
         pos_x = fract(seed.seed_x + u.time_seconds * drift_x + sway);
 
-        let radius = 0.0022 + 0.0048 * depth;
-        half_w = radius / max(aspect, 0.5);
-        half_h = radius;
-        alpha = (0.30 + 0.60 * depth) * clamp(u.snow_intensity * 1.15, 0.0, 1.0);
+        var px_diameter = 2.0;
+        var layer_alpha = 0.24;
+        if (is_bokeh) {
+            let t = clamp((depth - 0.78) / 0.22, 0.0, 1.0);
+            px_diameter = mix(5.8, 9.2, t);
+            layer_alpha = mix(0.24, 0.38, t);
+        } else if (is_mid) {
+            let t = clamp((depth - 0.42) / 0.36, 0.0, 1.0);
+            px_diameter = mix(2.5, 4.3, t);
+            layer_alpha = mix(0.34, 0.58, t);
+        } else {
+            let t = clamp((depth - 0.15) / 0.27, 0.0, 1.0);
+            px_diameter = mix(1.3, 2.3, t);
+            layer_alpha = mix(0.14, 0.28, t);
+        }
+
+        // Scale subtly with HiDPI resolution relative to 1080p baseline
+        let dpi_scale = clamp(res_y / 1080.0, 0.85, 2.2);
+        let radius_px = px_diameter * 0.5 * dpi_scale;
+        half_w = radius_px / res_x;
+        half_h = radius_px / res_y;
+
+        let edge_fade = smoothstep(0.0, 0.08, pos_y) * smoothstep(1.0, 0.94, pos_y);
+        alpha = layer_alpha * edge_fade * clamp(0.55 + u.snow_intensity * 0.55, 0.0, 1.0);
         rot_angle = 0.0;
         is_snow_flag = 1.0;
     }
@@ -129,28 +171,40 @@ fn vs_main(
     out.local_uv = corner;
     out.alpha = alpha;
     out.is_snow = is_snow_flag;
+    out.depth = depth;
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     if (in.is_snow > 0.5) {
-        // Soft circular snowflake falloff
         let dist = length(in.local_uv);
         if (dist > 1.0) {
             discard;
         }
-        let shape = select(smoothstep(1.0, 0.25, dist), 1.0, u.art_style_id == 1u);
-        return vec4<f32>(0.95, 0.97, 1.0, in.alpha * shape);
+        if (u.art_style_id == 1u) {
+            return vec4<f32>(0.94, 0.97, 1.0, in.alpha);
+        }
+
+        // Foreground bokeh (> 0.78) gets soft gaussian lens defocus; far/mid get crisp airy core
+        let bokeh_falloff = exp(-dist * dist * 3.1) * smoothstep(1.0, 0.15, dist);
+        let crisp_falloff = smoothstep(1.0, 0.20, dist);
+        let bokeh_mix = smoothstep(0.75, 0.85, in.depth);
+        let shape = mix(crisp_falloff, bokeh_falloff, bokeh_mix);
+
+        // Far flakes pick up subtle cool atmospheric haze tint
+        let snow_col = mix(vec3<f32>(0.82, 0.88, 0.95), vec3<f32>(0.97, 0.98, 1.0), in.depth);
+        return vec4<f32>(snow_col, in.alpha * shape);
     }
 
-    // Tapered rain streak with soft anti-aliased edge
+    // Tapered rain streak: brighter leading head (local_uv.y near -1), gently fading tail
     let edge_x = 1.0 - abs(in.local_uv.x);
-    let edge_y = 1.0 - abs(in.local_uv.y);
-    let streak = smoothstep(0.0, 0.55, edge_x) * smoothstep(0.0, 0.45, edge_y);
+    let head_to_tail = clamp((1.0 - in.local_uv.y) * 0.5, 0.0, 1.0);
+    let taper_y = smoothstep(0.0, 0.25, head_to_tail) * smoothstep(1.0, 0.15, head_to_tail);
+    let streak = smoothstep(0.0, 0.65, edge_x) * taper_y;
     let final_alpha = in.alpha * streak;
-    if (final_alpha < 0.01) {
+    if (final_alpha < 0.008) {
         discard;
     }
-    return vec4<f32>(0.78, 0.87, 0.96, final_alpha);
+    return vec4<f32>(0.80, 0.88, 0.96, final_alpha);
 }

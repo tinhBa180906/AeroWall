@@ -3,6 +3,23 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conventional Commits.
 
+## [1.1.0] - 2026-12-23
+
+### Performance Overhaul & Apple-Weather Visual Polish (`FEAT-1.1.0`, `ADR-018`)
+- **Silky 60 FPS Performance (`aerowall-engine`):**
+  - Added a **Half-Resolution (`0.5x`) Atmospheric Render Target** (`atmosphere.wgsl` at 75% less iGPU fragment load) composited at native resolution via `composite.wgsl` (1-fetch hardware bilinear upscale + triangular-PDF 8-bit dithering + razor-sharp native `CUSTOM_BG`).
+  - Upgraded swapchain `desired_maximum_frame_latency` from `1` to **`2`** and switched `target_fps >= 60` pacing to pure `PresentMode::Fifo` VSync (`request_redraw()` + `ControlFlow::Wait`), eliminating Windows' `15.625 ms` `WaitUntil` timer jitter.
+  - Added zero-allocation `FrameTimeTracker` (smoothed/clamped `dt`, rolling `delivered_fps`/`frame_ms_avg`/`p95`/`p99` telemetry) and `FramePrepareFingerprint` zero-waste `glyphon` caching (skips `text_renderer.prepare()` completely on unchanged frames).
+  - Live `1920x1200 @ 1.50x` Intel UHD benchmark improved from **`45.66 FPS` (`p95 = 34.22 ms`)** to locked **`60.00–60.10 FPS` (`frame_ms_avg = 16.64–16.67 ms`, `p95 = 18.07–18.82 ms`)**.
+- **Apple Weather Atmospheric Shaders (`atmosphere.wgsl` & `particles.wgsl`):**
+  - Redesigned `atmosphere.wgsl` with domain-warped upper-canopy volumetric clouds, directional self-shadowing, tranquil lower-half haze for icon legibility, and restrained weather-aware cinematic palettes (Clear, Overcast Slate, Winter Snow Mist, Storm Indigo, Dawn/Dusk, Starry Night).
+  - Redesigned `particles.wgsl` with 3-layer Depth-of-Field stratification (`~60%` far, `~33%` mid with dual-frequency sway, `~7%` sparse defocused foreground bokeh), perceptual `cinematic_particle_instance_count` scaling (eliminating polka-dot clutter while retaining `2,400` GPU buffer capacity), and slender velocity-aligned rain streaks.
+- **Liquid Glass Clock, Clean Weather Badge & Migration v2 (`widgets.rs`, `widget_format.rs`, `migrations.rs`, `widgets_tab.rs`):**
+  - Added 3-layer Apple Liquid Glass optical clock styling (ambient diffusion halo + top-left specular rim + frosted translucent core) with `"Segoe UI Variable Display"` fallback.
+  - Removed ugly `"--°C"` placeholder when `temp_c` is `None` (Manual Override mode displays crisp condition label).
+  - Added idempotent SQLite **Migration v2** upgrading untouched v1 default widgets to the centered Lock-Screen cluster (Date above bold Clock + Weather Badge below) and added **"↺ Reset Lock-Screen Layout"** in AeroWall Studio's Widgets tab.
+- **Release & Testing:** Bumped workspace & packaging to `1.1.0`, added `FrameTimeTracker`, `cinematic_particle_instance_count`, `COMPOSITE_WGSL_SOURCE`, and Migration v2 regression tests (`68/68` workspace tests passing).
+
 ## [1.0.1] - 2026-12-23
 
 ### Fixed — Production Hotfix (`HOTFIX-1.0.1`, `ADR-017`)

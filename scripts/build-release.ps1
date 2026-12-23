@@ -1,9 +1,9 @@
 ﻿# =============================================================================
-# AeroWall v1.0.1 — Reproducible Windows x64 Release Builder
+# AeroWall v1.1.0 — Reproducible Windows x64 Release Builder
 # Produces:
-#   - dist/AeroWall-v1.0.1-win64/                 (staged release folder)
-#   - dist/AeroWall-v1.0.1-win64-portable.zip     (portable archive)
-#   - dist/AeroWall-v1.0.1-win64-setup.exe        (optional, if Inno Setup 6 is installed)
+#   - dist/AeroWall-v1.1.0-win64/                 (staged release folder)
+#   - dist/AeroWall-v1.1.0-win64-portable.zip     (portable archive)
+#   - dist/AeroWall-v1.1.0-win64-setup.exe        (optional, if Inno Setup 6 is installed)
 #   - dist/SHA256SUMS.txt                         (SHA-256 checksums)
 # =============================================================================
 
@@ -13,7 +13,7 @@ $ProgressPreference = 'SilentlyContinue'
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
 Set-Location $RepoRoot
 
-$Version = '1.0.1'
+$Version = '1.1.0'
 $DistDir = Join-Path $RepoRoot 'dist'
 $StageName = "AeroWall-v$Version-win64"
 $StageDir = Join-Path $DistDir $StageName

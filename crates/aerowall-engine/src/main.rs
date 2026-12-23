@@ -158,10 +158,17 @@ mod tests {
 
     #[test]
     fn wgsl_shaders_contain_required_entry_points_and_uniforms() {
+        use aerowall_engine::renderer::COMPOSITE_WGSL_SOURCE;
+
         assert!(ATMOSPHERE_WGSL_SOURCE.contains("struct WeatherUniforms"));
-        assert!(ATMOSPHERE_WGSL_SOURCE.contains("fn fbm_clouds"));
+        assert!(ATMOSPHERE_WGSL_SOURCE.contains("fn sample_cloud_density"));
         assert!(ATMOSPHERE_WGSL_SOURCE.contains("fn vs_main"));
         assert!(ATMOSPHERE_WGSL_SOURCE.contains("fn fs_main"));
+
+        assert!(COMPOSITE_WGSL_SOURCE.contains("struct WeatherUniforms"));
+        assert!(COMPOSITE_WGSL_SOURCE.contains("var atmo_tex"));
+        assert!(COMPOSITE_WGSL_SOURCE.contains("fn vs_main"));
+        assert!(COMPOSITE_WGSL_SOURCE.contains("fn fs_main"));
 
         assert!(PARTICLES_WGSL_SOURCE.contains("struct WeatherUniforms"));
         assert!(PARTICLES_WGSL_SOURCE.contains("struct ParticleSeed"));

@@ -9,7 +9,7 @@ use crate::models::{
 };
 
 /// Current database schema version.
-pub const CURRENT_DB_SCHEMA_VERSION: i64 = 1;
+pub const CURRENT_DB_SCHEMA_VERSION: i64 = 2;
 
 /// Deterministic UUID for the initial seeded `"Minimal Sky"` preset.
 pub const DEFAULT_PRESET_ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -150,6 +150,53 @@ pub fn run_migrations(conn: &mut Connection) -> CoreResult<()> {
         tx.commit()?;
     }
 
+    if current_version < 2 {
+        // Migration v2 (FEAT-1.1.0): upgrade ONLY untouched v1 default seed widgets to the
+        // Apple Lock-Screen centered cluster (Date above bold Liquid Glass Clock + Weather Badge).
+        // Never overwrites user-customized widget coordinates or styles.
+        let tx = conn.transaction()?;
+        tx.execute(
+            "UPDATE widget_layouts
+             SET pos_x_pct = 0.50, pos_y_pct = 0.31, anchor = 'CENTER',
+                 font_family = 'Segoe UI Variable Display', font_size = 112, font_weight = 700,
+                 text_align = 'CENTER', color_hex = '#FFFFFF', opacity = 0.88
+             WHERE widget_id = ?1
+               AND ABS(pos_x_pct - 0.50) < 0.001
+               AND ABS(pos_y_pct - 0.22) < 0.001
+               AND font_size = 84
+               AND font_weight = 300",
+            params![DEFAULT_CLOCK_WIDGET_ID],
+        )?;
+        tx.execute(
+            "UPDATE widget_layouts
+             SET pos_x_pct = 0.50, pos_y_pct = 0.21, anchor = 'CENTER',
+                 font_family = 'Segoe UI Variable Display', font_size = 20, font_weight = 600,
+                 text_align = 'CENTER', color_hex = '#F4F7FB', opacity = 0.88
+             WHERE widget_id = ?1
+               AND ABS(pos_x_pct - 0.50) < 0.001
+               AND ABS(pos_y_pct - 0.32) < 0.001
+               AND font_size = 24
+               AND font_weight = 400",
+            params![DEFAULT_DATE_WIDGET_ID],
+        )?;
+        tx.execute(
+            "UPDATE widget_layouts
+             SET pos_x_pct = 0.50, pos_y_pct = 0.43, anchor = 'CENTER',
+                 font_family = 'Segoe UI Variable Display', font_size = 18, font_weight = 500,
+                 text_align = 'CENTER', color_hex = '#F0F4F8', opacity = 0.82
+             WHERE widget_id = ?1
+               AND ABS(pos_x_pct - 0.94) < 0.001
+               AND ABS(pos_y_pct - 0.08) < 0.001
+               AND font_size = 22",
+            params![DEFAULT_WEATHER_WIDGET_ID],
+        )?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![2_i64, now_utc_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
     seed_initial_data(conn)?;
     Ok(())
 }
@@ -196,13 +243,13 @@ fn seed_initial_data(conn: &mut Connection) -> CoreResult<()> {
         ],
     )?;
 
-    // Default CLOCK widget
+    // Default CLOCK widget (Apple Lock-Screen Liquid Glass centerpiece)
     tx.execute(
         "INSERT INTO widget_layouts (
             widget_id, preset_id, widget_type, enabled, pos_x_pct, pos_y_pct, anchor,
             font_family, font_size, font_weight, text_align, color_hex, opacity,
             shadow_enabled, shadow_color, time_format, show_seconds, date_format, temp_unit
-         ) VALUES (?1, ?2, ?3, 1, 0.5, 0.22, ?4, 'Segoe UI', 84, 300, ?5, '#FFFFFF', 0.95, 1, '#000000', ?6, 0, '%A, %B %d', 'C')",
+         ) VALUES (?1, ?2, ?3, 1, 0.50, 0.31, ?4, 'Segoe UI Variable Display', 112, 700, ?5, '#FFFFFF', 0.88, 1, '#000000', ?6, 0, '%A, %B %d', 'C')",
         params![
             DEFAULT_CLOCK_WIDGET_ID,
             DEFAULT_PRESET_ID,
@@ -213,13 +260,13 @@ fn seed_initial_data(conn: &mut Connection) -> CoreResult<()> {
         ],
     )?;
 
-    // Default DATE widget
+    // Default DATE widget (crisp date cleanly above the clock)
     tx.execute(
         "INSERT INTO widget_layouts (
             widget_id, preset_id, widget_type, enabled, pos_x_pct, pos_y_pct, anchor,
             font_family, font_size, font_weight, text_align, color_hex, opacity,
             shadow_enabled, shadow_color, time_format, show_seconds, date_format, temp_unit
-         ) VALUES (?1, ?2, ?3, 1, 0.5, 0.32, ?4, 'Segoe UI', 24, 400, ?5, '#F0F4F8', 0.90, 1, '#000000', ?6, 0, '%A, %B %d', 'C')",
+         ) VALUES (?1, ?2, ?3, 1, 0.50, 0.21, ?4, 'Segoe UI Variable Display', 20, 600, ?5, '#F4F7FB', 0.88, 1, '#000000', ?6, 0, '%A, %B %d', 'C')",
         params![
             DEFAULT_DATE_WIDGET_ID,
             DEFAULT_PRESET_ID,
@@ -230,19 +277,19 @@ fn seed_initial_data(conn: &mut Connection) -> CoreResult<()> {
         ],
     )?;
 
-    // Default WEATHER_BADGE widget
+    // Default WEATHER_BADGE widget (centered below the clock, clear of desktop icons)
     tx.execute(
         "INSERT INTO widget_layouts (
             widget_id, preset_id, widget_type, enabled, pos_x_pct, pos_y_pct, anchor,
             font_family, font_size, font_weight, text_align, color_hex, opacity,
             shadow_enabled, shadow_color, time_format, show_seconds, date_format, temp_unit
-         ) VALUES (?1, ?2, ?3, 1, 0.94, 0.08, ?4, 'Segoe UI', 22, 500, ?5, '#FFFFFF', 0.92, 1, '#000000', ?6, 0, '%A, %B %d', 'C')",
+         ) VALUES (?1, ?2, ?3, 1, 0.50, 0.43, ?4, 'Segoe UI Variable Display', 18, 500, ?5, '#F0F4F8', 0.82, 1, '#000000', ?6, 0, '%A, %B %d', 'C')",
         params![
             DEFAULT_WEATHER_WIDGET_ID,
             DEFAULT_PRESET_ID,
             WidgetType::WeatherBadge.as_str(),
-            WidgetAnchor::TopRight.as_str(),
-            TextAlign::Right.as_str(),
+            WidgetAnchor::Center.as_str(),
+            TextAlign::Center.as_str(),
             TimeFormat::H24.as_str(),
         ],
     )?;
