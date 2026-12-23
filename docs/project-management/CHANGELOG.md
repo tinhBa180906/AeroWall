@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conventional Commits.
 
+## [1.0.1] - 2026-12-23
+
+### Fixed — Production Hotfix (`HOTFIX-1.0.1`, `ADR-017`)
+- **BUG-01 (Windows 11 24H2 Invisible Wallpaper):**
+  - Restored `aerowall-engine` `Auto` GPU backend priority to **`DX12 → Vulkan → GL`** because `DX12` (`DXGI` flip-model) is required to composite live wallpaper frames inside Windows 11 24H2 `Progman` (`WS_EX_NOREDIRECTIONBITMAP`), whereas `WGL`/`Vulkan` returned `Ok` without compositing (`L1_DELTA = 0.0` vs `DX12` `L1_DELTA = 308.2`).
+  - Added pure `aerowall_win32::shell::compute_wallpaper_styles` enforcing `WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN`, `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, and `WS_EX_LAYERED` (`SetLayeredWindowAttributes` alpha `255`) on 24H2 raised desktops while stripping `WS_POPUP`/`WS_CAPTION`/`WS_EX_APPWINDOW`.
+  - Removed post-attach `window.set_visible(true)` in `aerowall-engine::app` so `winit` no longer clobbers Win32 child/toolwindow styles after `SetParent`.
+- **BUG-02 (`AeroWall Studio` Broken Light/White Theme & Narrow Cards):**
+  - Locked `egui 0.31` to `ThemePreference::Dark` + `set_theme(Dark)` and installed `build_dark_visuals()` into both `Theme::Dark` and `Theme::Light` slots so Windows OS Light Mode can no longer reset `CentralPanel` to `#F9F9F9` or labels to black.
+  - Applied explicit `PANEL_BG` (`rgb(15, 21, 34)`) frame fill to `CentralPanel` and migrated all 4 Studio tabs to `full_width_card`.
+- **Release Packaging:** Bumped workspace & packaging metadata to `1.0.1`, added `$ProgressPreference = 'SilentlyContinue'` to `scripts/build-release.ps1` for headless packaging, and verified live pixel rendering for both `aerowall-engine.exe` and `aerowall-studio.exe` (`66/66` workspace tests passing).
+
 ## [1.0.0] - 2026-12-22
 
 ### Release Packaging & Project Closure (`TASK-5.3`)
