@@ -8,7 +8,8 @@ use eframe::egui::{self, RichText};
 
 use crate::config::{StudioConfig, spawn_edit_overlay_process};
 use crate::controller::{
-    StudioController, compute_hex_contrast_ratio, format_rgb_hex, is_low_contrast, parse_hex_rgb,
+    StudioController, WidgetPositionPreset, apply_widget_position_preset,
+    compute_hex_contrast_ratio, format_rgb_hex, is_low_contrast, parse_hex_rgb,
 };
 use crate::ipc_client::StudioIpcClient;
 use crate::ui::StudioUiState;
@@ -188,6 +189,17 @@ pub fn show(
                 });
             }
         }
+
+        ui.separator();
+        ui.label(RichText::new("Quick Position Presets").strong());
+        ui.horizontal_wrapped(|ui| {
+            for preset in WidgetPositionPreset::ALL {
+                if ui.button(preset.label()).clicked() {
+                    apply_widget_position_preset(widget, preset);
+                    changed = true;
+                }
+            }
+        });
 
         ui.separator();
         ui.label(RichText::new("Typography & Color").strong());

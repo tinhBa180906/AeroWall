@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Conventional Commits.
 
+## [1.2.0] - 2026-12-23
+
+### Organic Cloud Motion, Apple Atmospheric Effects & 1-Click Clock Controls (`FEAT-1.2.0`, `ADR-019`)
+- **2-Layer Parallax Clouds & Apple Weather Effects (`atmosphere.wgsl`, `particles.wgsl`):**
+  - Added continuous gentle ambient baseline drift (`effective_wind = max(wind_speed, 0.14)`), `0.45x` high wispy parallax layer + `1.0x` time-evolving domain-warped billowing cloud canopy with sharper photographic ridge sculpting.
+  - Added weather-specific Apple atmospheric effects inside the `0.5x` pass: Clear-Day breathing sunbeams (god rays), Storm localized double-pulse in-cloud sheet lightning, Snow drifting winter mist veils + mid-layer snowflake crystalline glints, and Night twinkling stars + cool moonlight cloud rims + occasional delicate shooting star (`~22 s` cycle on clear nights).
+  - Verified live `T=0s vs T=2.5s` Overcast cloud motion (`mean_L1_delta = 0.85`) while keeping all 4 scenes locked at **`59.97–60.37 FPS`** (`p95 = 18.37–19.25 ms`, `WorkingSet = 9.37–18.79 MB`).
+- **Translucent Liquid Glass Clock & Guaranteed Empty-State Clear (`widgets.rs`):**
+  - Short-circuited all-disabled widget frames to clear `cache` and set `has_prepared_areas = false` immediately (zero stale glyph buffers when hiding widgets).
+  - Refined `WidgetType::Clock` into a 4-layer translucent Liquid Glass pass (`ambient shadow` + `top-left #FFFFFF rim` + `lower-right #C8DCF0 rim` + `0.62x frosted core`) so moving clouds subtly bleed through the digits.
+- **1-Click Clock Toggle & Repositioning UX (`aerowall-engine` + `aerowall-studio`):**
+  - Added `"Show Clock & Widgets"` `CheckMenuItem` (persisted immediately to SQLite and synced on IPC updates) and renamed `"Move Clock / Edit Layout"` in Process 1 System Tray.
+  - Added prominent **"Desktop Clock & Widgets"** quick-action strip at the top of Studio's `Weather & Scene` tab (individual Clock/Date/Weather toggles, `Hide All` / `Show All`, `✥ Move Clock on Desktop`) and 6 validated **Quick Position Presets** (`Top Left`, `Top Center`, `Top Right`, `Center`, `Bottom Left`, `Bottom Right`) in the `Widgets` tab.
+- **Release & Testing:** Bumped workspace & packaging to `1.2.0`, added widget toggle persistence, 6-preset coordinate validation, Tray menu parsing, and v1.2 shader feature tests (`71/71` workspace tests passing).
+
 ## [1.1.0] - 2026-12-23
 
 ### Performance Overhaul & Apple-Weather Visual Polish (`FEAT-1.1.0`, `ADR-018`)

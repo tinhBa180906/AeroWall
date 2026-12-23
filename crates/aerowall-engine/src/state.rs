@@ -437,6 +437,33 @@ impl EngineState {
         widgets
     }
 
+    /// Returns `true` if any widget in the active preset is currently enabled.
+    #[must_use]
+    pub fn any_widget_enabled(&self) -> bool {
+        self.live_widgets.iter().any(|w| w.enabled)
+    }
+
+    /// Toggles visibility (`enabled`) for all widgets in the active preset, persisting immediately
+    /// to SQLite WAL and bumping `widget_revision` for `< 50 ms` live desktop update.
+    ///
+    /// Returns the new `enabled` state (`true` = shown, `false` = hidden).
+    ///
+    /// # Errors
+    /// Returns an error if SQLite persistence fails.
+    pub fn toggle_all_widgets_visibility(&mut self) -> anyhow::Result<bool> {
+        let new_enabled = !self.any_widget_enabled();
+        let storage = Storage::open(&self.db_path)?;
+        for w in &mut self.live_widgets {
+            w.enabled = new_enabled;
+            storage.upsert_widget_layout(w)?;
+        }
+        for w in &mut self.active_bundle.widgets {
+            w.enabled = new_enabled;
+        }
+        self.widget_revision = self.widget_revision.wrapping_add(1);
+        Ok(new_enabled)
+    }
+
     /// Returns latest temperature (°C) and active city name from live reading or SQLite cache.
     #[must_use]
     pub fn active_temperature_and_city(&self) -> (Option<f32>, Option<String>) {

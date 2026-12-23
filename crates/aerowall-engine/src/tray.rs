@@ -17,6 +17,7 @@ pub const TRAY_ICON_SIZE: u32 = 32;
 
 const MENU_ID_OPEN_STUDIO: &str = "aerowall.open_studio";
 const MENU_ID_EDIT_LAYOUT: &str = "aerowall.edit_layout";
+const MENU_ID_TOGGLE_WIDGETS: &str = "aerowall.toggle_widgets";
 const MENU_ID_TOGGLE_PAUSE: &str = "aerowall.toggle_pause";
 const MENU_ID_TOGGLE_STARTUP: &str = "aerowall.toggle_startup";
 const MENU_ID_QUIT: &str = "aerowall.quit";
@@ -29,6 +30,8 @@ pub enum TrayAction {
     OpenStudio,
     /// Launch `aerowall-studio.exe --edit-layout` for Transparent Edit Overlay.
     EditLayout,
+    /// 1-click toggle for showing/hiding the desktop Clock & Widgets.
+    ToggleWidgetsVisibility,
     /// Toggle manual user pause/resume.
     TogglePause,
     /// Switch active preset by UUID.
@@ -45,6 +48,7 @@ pub fn parse_menu_id(id: &str) -> Option<TrayAction> {
     match id {
         MENU_ID_OPEN_STUDIO => Some(TrayAction::OpenStudio),
         MENU_ID_EDIT_LAYOUT => Some(TrayAction::EditLayout),
+        MENU_ID_TOGGLE_WIDGETS => Some(TrayAction::ToggleWidgetsVisibility),
         MENU_ID_TOGGLE_PAUSE => Some(TrayAction::TogglePause),
         MENU_ID_TOGGLE_STARTUP => Some(TrayAction::ToggleStartup),
         MENU_ID_QUIT => Some(TrayAction::Quit),
@@ -122,6 +126,7 @@ pub fn generate_tray_icon_rgba() -> Vec<u8> {
 /// Process 1 System Tray controller owning the Windows notification area icon and menu.
 pub struct TrayController {
     tray_icon: Option<TrayIcon>,
+    widgets_item: CheckMenuItem,
     pause_item: MenuItem,
     startup_item: CheckMenuItem,
     preset_submenu: Submenu,
@@ -145,13 +150,21 @@ impl TrayController {
     pub fn new(
         proxy: EventLoopProxy<EngineUserEvent>,
         paused: bool,
+        widgets_visible: bool,
         startup_enabled: bool,
         presets: &[(String, String)],
         active_preset_id: &str,
     ) -> anyhow::Result<Self> {
         let open_studio = MenuItem::with_id(MENU_ID_OPEN_STUDIO, "Open Studio UI", true, None);
         let edit_layout =
-            MenuItem::with_id(MENU_ID_EDIT_LAYOUT, "Edit Layout (Overlay)", true, None);
+            MenuItem::with_id(MENU_ID_EDIT_LAYOUT, "Move Clock / Edit Layout", true, None);
+        let widgets_item = CheckMenuItem::with_id(
+            MENU_ID_TOGGLE_WIDGETS,
+            "Show Clock & Widgets",
+            true,
+            widgets_visible,
+            None,
+        );
         let pause_item = MenuItem::with_id(MENU_ID_TOGGLE_PAUSE, pause_label(paused), true, None);
         let preset_submenu = Submenu::new("Switch Preset", true);
         let preset_items = populate_preset_submenu(&preset_submenu, presets, active_preset_id)?;
@@ -169,7 +182,9 @@ impl TrayController {
         menu.append(&open_studio)
             .context("failed appending Open Studio menu item")?;
         menu.append(&edit_layout)
-            .context("failed appending Edit Layout menu item")?;
+            .context("failed appending Move Clock / Edit Layout menu item")?;
+        menu.append(&widgets_item)
+            .context("failed appending Show Clock & Widgets checkbox item")?;
         menu.append(&PredefinedMenuItem::separator())
             .context("failed appending tray menu separator")?;
         menu.append(&pause_item)
@@ -215,11 +230,17 @@ impl TrayController {
 
         Ok(Self {
             tray_icon: Some(tray_icon),
+            widgets_item,
             pause_item,
             startup_item,
             preset_submenu,
             preset_items,
         })
+    }
+
+    /// Updates the `Show Clock & Widgets` checkbox state.
+    pub fn sync_widgets_checked(&self, visible: bool) {
+        self.widgets_item.set_checked(visible);
     }
 
     /// Updates the Pause/Resume menu item label to reflect current user pause state.

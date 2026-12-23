@@ -273,3 +273,14 @@ fn cinematic_particle_scaling_and_stratified_dof_depths() {
         "expected sparse ~7% foreground bokeh layer, got {bokeh}"
     );
 }
+
+#[test]
+fn v1_2_atmosphere_shader_contains_parallax_and_apple_effects() {
+    use aerowall_engine::renderer::ATMOSPHERE_WGSL_SOURCE;
+
+    assert!(ATMOSPHERE_WGSL_SOURCE.contains("effective_wind"));
+    assert!(ATMOSPHERE_WGSL_SOURCE.contains("beam_pattern"));
+    assert!(ATMOSPHERE_WGSL_SOURCE.contains("moon_rim"));
+    assert!(ATMOSPHERE_WGSL_SOURCE.contains("storm_energy"));
+    assert!(ATMOSPHERE_WGSL_SOURCE.contains("trail_len"));
+}

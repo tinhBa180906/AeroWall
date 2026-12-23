@@ -143,7 +143,13 @@ fn vs_main(
         half_h = radius_px / res_y;
 
         let edge_fade = smoothstep(0.0, 0.08, pos_y) * smoothstep(1.0, 0.94, pos_y);
-        alpha = layer_alpha * edge_fade * clamp(0.55 + u.snow_intensity * 0.55, 0.0, 1.0);
+        // Subtle crystalline glint modulation on mid-layer snowflakes (FEAT-1.2.0)
+        let glint = select(
+            1.0,
+            0.85 + 0.15 * sin(u.time_seconds * 2.5 + seed.phase),
+            is_mid,
+        );
+        alpha = layer_alpha * edge_fade * glint * clamp(0.55 + u.snow_intensity * 0.55, 0.0, 1.0);
         rot_angle = 0.0;
         is_snow_flag = 1.0;
     }

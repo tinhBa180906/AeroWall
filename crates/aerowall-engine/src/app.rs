@@ -194,19 +194,22 @@ impl EngineApp {
             info!("Process 1 System Tray disabled via --no-tray");
             None
         } else {
-            let (paused, presets, active_preset_id, db_auto_start) = match self.state.lock() {
-                Ok(guard) => (
-                    guard.paused_by_user,
-                    guard.list_preset_summaries(),
-                    guard.active_bundle.preset.preset_id.clone(),
-                    guard.settings.auto_start,
-                ),
-                Err(_) => (false, Vec::new(), String::new(), false),
-            };
+            let (paused, widgets_visible, presets, active_preset_id, db_auto_start) =
+                match self.state.lock() {
+                    Ok(guard) => (
+                        guard.paused_by_user,
+                        guard.any_widget_enabled(),
+                        guard.list_preset_summaries(),
+                        guard.active_bundle.preset.preset_id.clone(),
+                        guard.settings.auto_start,
+                    ),
+                    Err(_) => (false, true, Vec::new(), String::new(), false),
+                };
             let startup_checked = is_startup_enabled().unwrap_or(db_auto_start);
             match TrayController::new(
                 self.proxy.clone(),
                 paused,
+                widgets_visible,
                 startup_checked,
                 &presets,
                 &active_preset_id,
@@ -485,10 +488,35 @@ impl EngineApp {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn handle_tray_action(&mut self, event_loop: &ActiveEventLoop, action: TrayAction) {
         match action {
             TrayAction::OpenStudio => spawn_studio_app(false),
             TrayAction::EditLayout => spawn_studio_app(true),
+            TrayAction::ToggleWidgetsVisibility => {
+                let new_visible = match self.state.lock() {
+                    Ok(mut guard) => match guard.toggle_all_widgets_visibility() {
+                        Ok(visible) => Some(visible),
+                        Err(err) => {
+                            warn!("failed toggling desktop clock & widgets visibility: {err}");
+                            None
+                        }
+                    },
+                    Err(_) => None,
+                };
+                if let Some(visible) = new_visible
+                    && let Some(session) = self.session.as_mut()
+                {
+                    if let Some(ref tray) = session.tray {
+                        tray.sync_widgets_checked(visible);
+                    }
+                    session.next_frame_at = Instant::now();
+                    for s in &session.surfaces {
+                        s.window.request_redraw();
+                    }
+                    info!(visible, "toggled desktop clock & widgets via tray");
+                }
+            }
             TrayAction::TogglePause => {
                 let new_paused = match self.state.lock() {
                     Ok(mut guard) => {
@@ -666,6 +694,7 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
                         && let Some(ref tray) = session.tray
                     {
                         tray.sync_pause_label(guard.paused_by_user);
+                        tray.sync_widgets_checked(guard.any_widget_enabled());
                     }
                     session.next_frame_at = Instant::now();
                     for s in &session.surfaces {

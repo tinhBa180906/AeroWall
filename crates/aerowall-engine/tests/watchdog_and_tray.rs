@@ -92,6 +92,10 @@ fn procedural_tray_icon_rgba_and_menu_id_parsing() {
         Some(TrayAction::EditLayout)
     );
     assert_eq!(
+        parse_menu_id("aerowall.toggle_widgets"),
+        Some(TrayAction::ToggleWidgetsVisibility)
+    );
+    assert_eq!(
         parse_menu_id("aerowall.toggle_pause"),
         Some(TrayAction::TogglePause)
     );
@@ -116,4 +120,32 @@ fn config_parses_no_tray_flag() {
     let args = vec!["--no-tray".to_owned()];
     let no_tray_cfg = EngineConfig::parse_args(&args).expect("--no-tray");
     assert!(no_tray_cfg.no_tray);
+}
+
+#[test]
+fn toggle_all_widgets_visibility_persists_to_sqlite_and_toggles_cleanly() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("tray_toggle.db");
+    let mut state = EngineState::load_from_db(db_path.clone(), None).expect("load state");
+
+    assert!(state.any_widget_enabled());
+    let rev_before = state.widget_revision;
+
+    // 1. Toggle OFF: all widgets disabled and persisted to SQLite.
+    let visible_after_hide = state.toggle_all_widgets_visibility().expect("hide widgets");
+    assert!(!visible_after_hide);
+    assert!(!state.any_widget_enabled());
+    assert!(state.widget_revision > rev_before);
+
+    // Verify persistence across fresh reload from SQLite.
+    let reloaded_hidden = EngineState::load_from_db(db_path.clone(), None).expect("reload hidden");
+    assert!(!reloaded_hidden.any_widget_enabled());
+
+    // 2. Toggle ON: all widgets re-enabled and persisted.
+    let visible_after_show = state.toggle_all_widgets_visibility().expect("show widgets");
+    assert!(visible_after_show);
+    assert!(state.any_widget_enabled());
+
+    let reloaded_shown = EngineState::load_from_db(db_path, None).expect("reload shown");
+    assert!(reloaded_shown.any_widget_enabled());
 }

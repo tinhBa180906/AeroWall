@@ -238,6 +238,7 @@ impl eframe::App for AeroWallStudioApp {
                     match self.ui_state.active_tab {
                         StudioTab::Weather => weather_tab::show(
                             ui,
+                            &self.config,
                             &mut self.controller,
                             &self.ipc,
                             &mut self.debouncer,
