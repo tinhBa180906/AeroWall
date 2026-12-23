@@ -243,12 +243,19 @@ impl WidgetRenderer {
             widgets: widget_fps,
         };
 
+        if frame_fp.widgets.is_empty() {
+            self.cache.clear();
+            self.has_prepared_areas = false;
+            self.last_fingerprint = Some(frame_fp);
+            return;
+        }
+
         if self.has_prepared_areas && self.last_fingerprint.as_ref() == Some(&frame_fp) {
             return;
         }
 
         let mut active_ids = HashSet::with_capacity(frame_fp.widgets.len());
-        let mut draws: Vec<PreparedTextDraw> = Vec::with_capacity(frame_fp.widgets.len() * 3);
+        let mut draws: Vec<PreparedTextDraw> = Vec::with_capacity(frame_fp.widgets.len() * 4);
         let mut any_dirty = false;
 
         for (layout, wfp) in widgets
@@ -336,27 +343,36 @@ impl WidgetRenderer {
                 clamp_to_safe_area(raw_x, raw_y, entry.measured_size_px, monitor_rect);
 
             if layout.widget_type == WidgetType::Clock && layout.shadow_enabled {
-                // Apple-inspired 3-layer Liquid Glass optical clock styling:
-                // 1. Soft Ambient Diffusion Halo (legibility over bright clouds, zero harsh edge)
+                // Apple-inspired translucent Liquid Glass optical clock styling (FEAT-1.2.0):
+                // 1. Soft Ambient Depth Shadow (crisp legibility over sunlit cloud tops)
                 let ambient = parse_hex_rgba(&layout.shadow_color, layout.opacity * 0.22);
                 draws.push(PreparedTextDraw {
                     widget_id: layout.widget_id.clone(),
-                    left: clamped_x,
-                    top: clamped_y + 1.8 * dpi_scale,
+                    left: clamped_x + 1.5 * dpi_scale,
+                    top: clamped_y + 2.5 * dpi_scale,
                     color: Color::rgba(ambient[0], ambient[1], ambient[2], ambient[3]),
                 });
 
-                // 2. Subtle Top-Left Specular Glass Rim catching upper sky light
-                let rim = parse_hex_rgba("#FFFFFF", layout.opacity * 0.34);
+                // 2. Crisp Top-Left Specular Glass Rim catching upper sky light
+                let rim_tl = parse_hex_rgba("#FFFFFF", layout.opacity * 0.52);
                 draws.push(PreparedTextDraw {
                     widget_id: layout.widget_id.clone(),
-                    left: clamped_x - 1.0 * dpi_scale,
-                    top: clamped_y - 1.0 * dpi_scale,
-                    color: Color::rgba(rim[0], rim[1], rim[2], rim[3]),
+                    left: clamped_x - 1.2 * dpi_scale,
+                    top: clamped_y - 1.2 * dpi_scale,
+                    color: Color::rgba(rim_tl[0], rim_tl[1], rim_tl[2], rim_tl[3]),
                 });
 
-                // 3. Frosted Luminous Translucent Core
-                let core = parse_hex_rgba(&layout.color_hex, layout.opacity * 0.84);
+                // 3. Subtle Lower-Right Cool Glass Rim Reflection
+                let rim_br = parse_hex_rgba("#C8DCF0", layout.opacity * 0.22);
+                draws.push(PreparedTextDraw {
+                    widget_id: layout.widget_id.clone(),
+                    left: clamped_x + 1.0 * dpi_scale,
+                    top: clamped_y + 1.0 * dpi_scale,
+                    color: Color::rgba(rim_br[0], rim_br[1], rim_br[2], rim_br[3]),
+                });
+
+                // 4. Genuine Translucent Frosted Core (allows moving clouds to softly bleed through)
+                let core = parse_hex_rgba(&layout.color_hex, layout.opacity * 0.62);
                 draws.push(PreparedTextDraw {
                     widget_id: layout.widget_id.clone(),
                     left: clamped_x,
@@ -439,6 +455,12 @@ impl WidgetRenderer {
         if any_dirty && self.prepare_count % ATLAS_TRIM_INTERVAL == 0 {
             self.atlas.trim();
         }
+    }
+
+    /// Returns `true` when at least one enabled widget is currently prepared for rendering.
+    #[must_use]
+    pub const fn has_prepared_areas(&self) -> bool {
+        self.has_prepared_areas
     }
 
     /// Renders prepared widgets into an active `wgpu::RenderPass` (Sub-pass 2c).
