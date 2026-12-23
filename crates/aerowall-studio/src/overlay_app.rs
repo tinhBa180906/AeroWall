@@ -416,9 +416,11 @@ impl OverlayApp {
             .resizable(false)
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new("Drag boxes on desktop · Arrows nudge · Enter Save · Esc Cancel")
-                        .weak()
-                        .size(11.5),
+                    RichText::new(
+                        "Drag any widget box to move · Shift = Snap · Enter = Save · Esc = Cancel",
+                    )
+                    .weak()
+                    .size(11.5),
                 );
                 ui.separator();
 
@@ -438,7 +440,9 @@ impl OverlayApp {
                 let mut edited_widget = None;
                 if let Some(widget) = self.state.widgets.get_mut(self.state.selected_index) {
                     let mut changed = false;
-                    changed |= ui.checkbox(&mut widget.enabled, "Enabled").changed();
+                    changed |= ui
+                        .checkbox(&mut widget.enabled, "Show Widget on Desktop")
+                        .changed();
 
                     ui.horizontal(|ui| {
                         ui.label("Font:");

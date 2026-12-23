@@ -4,10 +4,11 @@
 use std::time::Instant;
 
 use aerowall_core::ipc::IpcRequest;
-use aerowall_core::models::{ArtStyle, BgFitMode, WeatherMode};
+use aerowall_core::models::{ArtStyle, BgFitMode, WeatherMode, WidgetType};
 use aerowall_core::weather::GEOCODING_MIN_QUERY_CHARS;
 use eframe::egui::{self, Color32, RichText};
 
+use crate::config::{StudioConfig, spawn_edit_overlay_process};
 use crate::controller::{StudioController, format_rgb_hex, parse_hex_rgb};
 use crate::geocoding::{GeocodingDebouncer, GeocodingWorker};
 use crate::ipc_client::StudioIpcClient;
@@ -18,12 +19,85 @@ use crate::ui::theme::{ACCENT, STATUS_ERR, STATUS_OK, full_width_card};
 #[allow(clippy::too_many_lines)]
 pub fn show(
     ui: &mut egui::Ui,
+    config: &StudioConfig,
     controller: &mut StudioController,
     ipc: &StudioIpcClient,
     debouncer: &mut GeocodingDebouncer,
     geocoding: Option<&GeocodingWorker>,
     state: &mut StudioUiState,
 ) {
+    // 0. Prominent Quick Desktop Clock & Widgets Bar (FEAT-1.2.0)
+    full_width_card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Desktop Clock & Widgets").strong().size(14.5));
+            ui.add_space(6.0);
+
+            let now = Instant::now();
+            let mut toggled_ids: Vec<String> = Vec::new();
+            for (wt, label) in [
+                (WidgetType::Clock, "Clock"),
+                (WidgetType::Date, "Date"),
+                (WidgetType::WeatherBadge, "Weather"),
+            ] {
+                if let Some(w) = controller
+                    .active_bundle
+                    .widgets
+                    .iter_mut()
+                    .find(|w| w.widget_type == wt)
+                {
+                    let btn_label = if w.enabled {
+                        format!("✓ {label}")
+                    } else {
+                        format!("○ {label}")
+                    };
+                    let resp = ui.selectable_label(w.enabled, btn_label);
+                    if resp.clicked() {
+                        w.enabled = !w.enabled;
+                        ipc.send_live_widget(w.clone());
+                        toggled_ids.push(w.widget_id.clone());
+                    }
+                }
+            }
+
+            let any_enabled = controller.active_bundle.widgets.iter().any(|w| w.enabled);
+            let master_label = if any_enabled { "Hide All" } else { "Show All" };
+            if ui.button(master_label).clicked() {
+                let target = !any_enabled;
+                for w in &mut controller.active_bundle.widgets {
+                    w.enabled = target;
+                    ipc.send_live_widget(w.clone());
+                    toggled_ids.push(w.widget_id.clone());
+                }
+            }
+
+            if !toggled_ids.is_empty() {
+                for id in toggled_ids {
+                    controller.mark_widget_dirty(&id, now);
+                }
+                let _ = controller.flush_all_pending_saves();
+            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button(RichText::new("✥ Move Clock on Desktop").color(ACCENT))
+                    .clicked()
+                {
+                    let _ = controller.flush_all_pending_saves();
+                    match spawn_edit_overlay_process(config, state.selected_monitor_id.as_deref()) {
+                        Ok(()) => {
+                            state.set_info(
+                                "Launched Transparent Desktop Edit Overlay — drag Clock to move, Enter to save, Esc to cancel.",
+                            );
+                        }
+                        Err(err) => state.set_error(err),
+                    }
+                }
+            });
+        });
+    });
+
+    ui.add_space(10.0);
+
     // 1. Weather Mode + Real-Time City Search Card
     full_width_card(ui, |ui| {
         ui.horizontal(|ui| {

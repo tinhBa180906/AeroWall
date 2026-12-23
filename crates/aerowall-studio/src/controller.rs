@@ -604,3 +604,67 @@ fn default_widgets_for_preset(preset_id: &str) -> Vec<WidgetLayout> {
         },
     ]
 }
+
+/// 1-click desktop widget positioning presets (`FEAT-1.2.0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetPositionPreset {
+    /// Upper-left safe-area corner.
+    TopLeft,
+    /// Upper-center Apple Lock-Screen position.
+    TopCenter,
+    /// Upper-right safe-area corner.
+    TopRight,
+    /// Centered on the desktop.
+    Center,
+    /// Lower-left safe-area corner (above taskbar).
+    BottomLeft,
+    /// Lower-right safe-area corner (above taskbar).
+    BottomRight,
+}
+
+impl WidgetPositionPreset {
+    /// All 6 position presets in display order.
+    pub const ALL: [Self; 6] = [
+        Self::TopLeft,
+        Self::TopCenter,
+        Self::TopRight,
+        Self::Center,
+        Self::BottomLeft,
+        Self::BottomRight,
+    ];
+
+    /// Human-readable label for UI buttons.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::TopLeft => "Top Left",
+            Self::TopCenter => "Top Center",
+            Self::TopRight => "Top Right",
+            Self::Center => "Center",
+            Self::BottomLeft => "Bottom Left",
+            Self::BottomRight => "Bottom Right",
+        }
+    }
+
+    /// Returns safe-area normalized `(pos_x_pct, pos_y_pct, anchor, text_align)`.
+    #[must_use]
+    pub const fn layout_coords(self) -> (f32, f32, WidgetAnchor, TextAlign) {
+        match self {
+            Self::TopLeft => (0.06, 0.12, WidgetAnchor::TopLeft, TextAlign::Left),
+            Self::TopCenter => (0.50, 0.24, WidgetAnchor::Center, TextAlign::Center),
+            Self::TopRight => (0.94, 0.12, WidgetAnchor::TopRight, TextAlign::Right),
+            Self::Center => (0.50, 0.50, WidgetAnchor::Center, TextAlign::Center),
+            Self::BottomLeft => (0.06, 0.86, WidgetAnchor::BottomLeft, TextAlign::Left),
+            Self::BottomRight => (0.94, 0.86, WidgetAnchor::BottomRight, TextAlign::Right),
+        }
+    }
+}
+
+/// Applies a [`WidgetPositionPreset`] cleanly to `widget`.
+pub fn apply_widget_position_preset(widget: &mut WidgetLayout, preset: WidgetPositionPreset) {
+    let (x, y, anchor, align) = preset.layout_coords();
+    widget.pos_x_pct = x;
+    widget.pos_y_pct = y;
+    widget.anchor = anchor;
+    widget.text_align = align;
+}
