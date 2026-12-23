@@ -4,7 +4,7 @@
 ; =============================================================================
 
 #define MyAppName "AeroWall"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "AeroWall Project"
 #define MyAppURL "https://github.com/tinhBa180906/AeroWall"
 #define MyAppEngineExe "aerowall-engine.exe"
