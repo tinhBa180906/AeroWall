@@ -13,5 +13,6 @@ pub use strategy::{
 };
 #[cfg(windows)]
 pub use strategy::{
-    is_window_valid, refresh_windows_desktop_wallpaper, register_taskbar_created_message,
+    compute_wallpaper_styles, is_window_valid, refresh_windows_desktop_wallpaper,
+    register_taskbar_created_message,
 };

@@ -14,15 +14,16 @@ use aerowall_win32::memory::{
 };
 use aerowall_win32::os_version::{WindowsVersion, query_windows_version};
 use aerowall_win32::shell::{
-    AttachBackend, DesktopHierarchy, inspect_desktop_hierarchy, is_window_valid,
-    register_taskbar_created_message, select_strategy,
+    AttachBackend, DesktopHierarchy, compute_wallpaper_styles, inspect_desktop_hierarchy,
+    is_window_valid, register_taskbar_created_message, select_strategy,
 };
 use aerowall_win32::single_instance::{SingleInstanceAcquisition, SingleInstanceGuard};
 use uuid::Uuid;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GWL_EXSTYLE, GetParent, GetWindowLongPtrW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DestroyWindow, GWL_EXSTYLE, GWL_STYLE, GetParent, GetWindowLongPtrW,
+    WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_POPUP, WS_VISIBLE,
 };
 use windows::core::w;
 
@@ -215,6 +216,70 @@ fn select_strategy_handles_synthetic_legacy_and_24h2_hierarchies() {
 }
 
 #[test]
+fn compute_wallpaper_styles_sets_child_and_24h2_layered_flags() {
+    #[allow(clippy::cast_possible_wrap)]
+    let winit_default_style = (WS_POPUP.0 | WS_CAPTION.0) as isize;
+    #[allow(clippy::cast_possible_wrap)]
+    let winit_default_ex = WS_EX_APPWINDOW.0 as isize;
+
+    let (style_24h2, ex_24h2) =
+        compute_wallpaper_styles(winit_default_style, winit_default_ex, true);
+    #[allow(clippy::cast_possible_wrap)]
+    {
+        assert_ne!(
+            style_24h2 & (WS_CHILD.0 as isize),
+            0,
+            "WS_CHILD must be set"
+        );
+        assert_ne!(
+            style_24h2 & (WS_VISIBLE.0 as isize),
+            0,
+            "WS_VISIBLE must be set"
+        );
+        assert_eq!(
+            style_24h2 & (WS_POPUP.0 as isize),
+            0,
+            "WS_POPUP must be stripped"
+        );
+        assert_eq!(
+            style_24h2 & (WS_CAPTION.0 as isize),
+            0,
+            "WS_CAPTION must be stripped"
+        );
+        assert_ne!(
+            ex_24h2 & (WS_EX_TOOLWINDOW.0 as isize),
+            0,
+            "WS_EX_TOOLWINDOW must be set"
+        );
+        assert_ne!(
+            ex_24h2 & (WS_EX_NOACTIVATE.0 as isize),
+            0,
+            "WS_EX_NOACTIVATE must be set"
+        );
+        assert_ne!(
+            ex_24h2 & (WS_EX_LAYERED.0 as isize),
+            0,
+            "WS_EX_LAYERED must be set for 24H2 raised desktop"
+        );
+        assert_eq!(
+            ex_24h2 & (WS_EX_APPWINDOW.0 as isize),
+            0,
+            "WS_EX_APPWINDOW must be stripped"
+        );
+    }
+
+    let (_, ex_legacy) = compute_wallpaper_styles(winit_default_style, winit_default_ex, false);
+    #[allow(clippy::cast_possible_wrap)]
+    {
+        assert_eq!(
+            ex_legacy & (WS_EX_LAYERED.0 as isize),
+            0,
+            "Legacy WorkerW should not force WS_EX_LAYERED"
+        );
+    }
+}
+
+#[test]
 fn live_desktop_inspection_taskbar_msg_and_guarded_attach_detach() -> TestResult {
     let msg_id = register_taskbar_created_message()?;
     assert!(
@@ -258,10 +323,14 @@ fn live_desktop_inspection_taskbar_msg_and_guarded_attach_detach() -> TestResult
         let actual_parent = unsafe { GetParent(test_win.hwnd) }?;
         assert_eq!(actual_parent.0 as isize, state.host_parent_hwnd);
 
-        // SAFETY: Reading extended window style on `test_win.hwnd`.
+        // SAFETY: Reading window style and extended window style on `test_win.hwnd`.
+        let style = unsafe { GetWindowLongPtrW(test_win.hwnd, GWL_STYLE) };
         let ex_style = unsafe { GetWindowLongPtrW(test_win.hwnd, GWL_EXSTYLE) };
         #[allow(clippy::cast_possible_wrap)]
+        let has_child = (style & (WS_CHILD.0 as isize)) != 0;
+        #[allow(clippy::cast_possible_wrap)]
         let has_toolwindow = (ex_style & (WS_EX_TOOLWINDOW.0 as isize)) != 0;
+        assert!(has_child, "WS_CHILD must be set for desktop attachment");
         assert!(has_toolwindow, "WS_EX_TOOLWINDOW must be set for EC-01");
         Ok(())
     })();
