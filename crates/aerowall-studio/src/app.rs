@@ -14,7 +14,7 @@ use crate::controller::StudioController;
 use crate::geocoding::{GeocodingClient, GeocodingDebouncer, GeocodingWorker};
 use crate::ipc_client::StudioIpcClient;
 use crate::ui::theme::{
-    ACCENT, STATUS_ERR, STATUS_OK, STATUS_WARN, configure_studio_theme_and_fonts,
+    ACCENT, PANEL_BG, STATUS_ERR, STATUS_OK, STATUS_WARN, configure_studio_theme_and_fonts,
 };
 use crate::ui::{StudioTab, StudioUiState, presets_tab, system_tab, weather_tab, widgets_tab};
 
@@ -225,41 +225,52 @@ impl eframe::App for AeroWallStudioApp {
                 });
         }
 
-        // 6. Main scrollable tab body
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.add_space(4.0);
-                match self.ui_state.active_tab {
-                    StudioTab::Weather => weather_tab::show(
-                        ui,
-                        &mut self.controller,
-                        &self.ipc,
-                        &mut self.debouncer,
-                        self.geocoding.as_ref(),
-                        &mut self.ui_state,
-                    ),
-                    StudioTab::Widgets => {
-                        widgets_tab::show(
+        // 6. Main scrollable tab body (explicit dark slate PANEL_BG frame)
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(PANEL_BG)
+                    .inner_margin(egui::Margin::same(16)),
+            )
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_space(4.0);
+                    match self.ui_state.active_tab {
+                        StudioTab::Weather => weather_tab::show(
                             ui,
-                            &self.config,
                             &mut self.controller,
                             &self.ipc,
+                            &mut self.debouncer,
+                            self.geocoding.as_ref(),
                             &mut self.ui_state,
-                        );
+                        ),
+                        StudioTab::Widgets => {
+                            widgets_tab::show(
+                                ui,
+                                &self.config,
+                                &mut self.controller,
+                                &self.ipc,
+                                &mut self.ui_state,
+                            );
+                        }
+                        StudioTab::Presets => {
+                            presets_tab::show(
+                                ui,
+                                &mut self.controller,
+                                &self.ipc,
+                                &mut self.ui_state,
+                            );
+                        }
+                        StudioTab::System => system_tab::show(
+                            ui,
+                            &mut self.controller,
+                            &self.ipc,
+                            &engine_status,
+                            &mut self.ui_state,
+                        ),
                     }
-                    StudioTab::Presets => {
-                        presets_tab::show(ui, &mut self.controller, &self.ipc, &mut self.ui_state);
-                    }
-                    StudioTab::System => system_tab::show(
-                        ui,
-                        &mut self.controller,
-                        &self.ipc,
-                        &engine_status,
-                        &mut self.ui_state,
-                    ),
-                }
+                });
             });
-        });
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

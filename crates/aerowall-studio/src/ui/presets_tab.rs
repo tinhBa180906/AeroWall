@@ -8,7 +8,7 @@ use eframe::egui::{self, RichText};
 use crate::controller::StudioController;
 use crate::ipc_client::StudioIpcClient;
 use crate::ui::StudioUiState;
-use crate::ui::theme::{ACCENT, STATUS_OK, card_frame};
+use crate::ui::theme::{ACCENT, STATUS_OK, full_width_card};
 
 /// Renders the **Presets** manager & sharing tab.
 #[allow(clippy::too_many_lines)]
@@ -22,7 +22,7 @@ pub fn show(
     let presets_snapshot = controller.presets.clone();
 
     // 1. Preset List & Quick Actions
-    card_frame().show(ui, |ui| {
+    full_width_card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Saved Presets").strong().size(15.0));
             if controller.settings.multi_monitor_mode == MultiMonitorMode::Independent
@@ -210,8 +210,12 @@ pub fn show(
     ui.add_space(10.0);
 
     // 2. Import / Export `.awpreset` & `AWP1:` Base64 Share Strings (FR-SYS-01)
-    card_frame().show(ui, |ui| {
-        ui.label(RichText::new("Import / Export & Sharing").strong().size(15.0));
+    full_width_card(ui, |ui| {
+        ui.label(
+            RichText::new("Import / Export & Sharing")
+                .strong()
+                .size(15.0),
+        );
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {

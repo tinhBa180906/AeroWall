@@ -8,7 +8,7 @@ use eframe::egui::{self, RichText};
 use crate::controller::StudioController;
 use crate::ipc_client::{EngineConnectionStatus, StudioIpcClient};
 use crate::ui::StudioUiState;
-use crate::ui::theme::{ACCENT, STATUS_ERR, STATUS_OK, STATUS_WARN, card_frame};
+use crate::ui::theme::{ACCENT, STATUS_ERR, STATUS_OK, STATUS_WARN, full_width_card};
 
 /// Renders the **System & Power** tab.
 #[allow(clippy::too_many_lines)]
@@ -20,7 +20,7 @@ pub fn show(
     state: &mut StudioUiState,
 ) {
     // 1. Live Engine Connection & Quick Controls
-    card_frame().show(ui, |ui| {
+    full_width_card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Engine Daemon Status").strong().size(15.0));
             ui.add_space(10.0);
@@ -75,7 +75,7 @@ pub fn show(
 
     // 2. Performance, Weather Sync, Multi-Monitor & HKCU Startup
     let mut settings_changed = false;
-    card_frame().show(ui, |ui| {
+    full_width_card(ui, |ui| {
         ui.label(
             RichText::new("Performance, Power & Startup")
                 .strong()
@@ -146,7 +146,7 @@ pub fn show(
     ui.add_space(10.0);
 
     // 3. Auto-Pause Watchdog & Whitelist CRUD (FR-SYS-03, GAP-05)
-    card_frame().show(ui, |ui| {
+    full_width_card(ui, |ui| {
         ui.label(
             RichText::new("Auto-Pause Watchdog & Whitelist")
                 .strong()
