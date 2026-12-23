@@ -19,10 +19,13 @@ use crate::renderer::transition::InterpolatedWeather;
 use crate::renderer::widget_format::WidgetDataContext;
 use crate::renderer::widgets::{SharedTextResources, WidgetRenderer};
 
-/// Embedded WGSL source for Pass 1 (sky + FBM clouds + fog + storm + art styles + `CUSTOM_BG`).
+/// Embedded WGSL source for Pass 1 (half-res volumetric sky + clouds + atmospheric haze).
 pub const ATMOSPHERE_WGSL_SOURCE: &str = include_str!("shaders/atmosphere.wgsl");
 
-/// Embedded WGSL source for Pass 2 (`2,400` stateless GPU-instanced rain/snow particles).
+/// Embedded WGSL source for Pass 2a (native-res bilinear upscale + dithering + native `CUSTOM_BG`).
+pub const COMPOSITE_WGSL_SOURCE: &str = include_str!("shaders/composite.wgsl");
+
+/// Embedded WGSL source for Pass 2b (`2,400`-capacity stateless GPU-instanced `DoF` rain/snow particles).
 pub const PARTICLES_WGSL_SOURCE: &str = include_str!("shaders/particles.wgsl");
 
 /// Maximum simultaneous GPU-instanced weather particles (`>= 2,000` per `FR-RENDER-01`).
@@ -108,7 +111,7 @@ impl WeatherUniforms {
                 weather.sky_tint_rgb[0],
                 weather.sky_tint_rgb[1],
                 weather.sky_tint_rgb[2],
-                0.22,
+                0.14,
             ],
             resolution,
             bg_size: bg_dims,
@@ -155,7 +158,17 @@ pub fn generate_particle_seeds(count: u32) -> Vec<ParticleSeed> {
     for _ in 0..count {
         let seed_x = next_unit();
         let seed_y = next_unit();
-        let depth = 0.15 + next_unit() * 0.85;
+        // Stratified 3-layer depth distribution for cinematic Depth-of-Field:
+        // ~60% far background, ~33% natural mid-ground, ~7% sparse foreground bokeh.
+        let tier = next_unit();
+        let u = next_unit();
+        let depth = if tier < 0.60 {
+            0.15 + u * 0.27
+        } else if tier < 0.93 {
+            0.42 + u * 0.36
+        } else {
+            0.78 + u * 0.22
+        };
         let phase = next_unit() * std::f32::consts::TAU;
         seeds.push(ParticleSeed {
             seed_x,
@@ -195,6 +208,40 @@ pub fn active_particle_instance_count_scaled(
         clippy::cast_precision_loss
     )]
     let count = (combined * scale * PARTICLE_COUNT as f32).round() as u32;
+    count.clamp(1, PARTICLE_COUNT)
+}
+
+/// Computes perceptually balanced GPU particle instances for cinematic rain and snow rendering.
+///
+/// Retains the full `PARTICLE_COUNT = 2,400` GPU buffer capacity (`FR-RENDER-01`) while mapping
+/// slider curves with `pow(intensity, 1.35)` so snow renders as an airy `~110..560` flake field
+/// (eliminating polka-dot clutter) and rain renders as `~200..960` crisp velocity-aligned streaks.
+#[must_use]
+pub fn cinematic_particle_instance_count(
+    rain_intensity: f32,
+    snow_intensity: f32,
+    density_scale: f32,
+) -> u32 {
+    let rain = rain_intensity.clamp(0.0, 1.0);
+    let snow = snow_intensity.clamp(0.0, 1.0);
+    let scale = density_scale.clamp(0.0, 1.0);
+    if (rain < 0.005 && snow < 0.005) || scale <= 0.0 {
+        return 0;
+    }
+
+    let rain_target = if rain >= 0.005 {
+        200.0 + rain.powf(1.35) * 760.0
+    } else {
+        0.0
+    };
+    let snow_target = if snow >= 0.005 {
+        110.0 + snow.powf(1.35) * 450.0
+    } else {
+        0.0
+    };
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let count = ((rain_target + snow_target) * scale).round() as u32;
     count.clamp(1, PARTICLE_COUNT)
 }
 
@@ -245,8 +292,10 @@ pub struct SharedGpuContext {
     surface_format: wgpu::TextureFormat,
     alpha_mode: wgpu::CompositeAlphaMode,
     atmosphere_pipeline: wgpu::RenderPipeline,
+    composite_pipeline: wgpu::RenderPipeline,
     particle_pipeline: wgpu::RenderPipeline,
     atmosphere_bgl: wgpu::BindGroupLayout,
+    composite_bgl: wgpu::BindGroupLayout,
     particle_bgl: wgpu::BindGroupLayout,
     particle_buffer: wgpu::Buffer,
     bg_sampler: wgpu::Sampler,
@@ -319,6 +368,20 @@ impl SharedGpuContext {
 
         let atmosphere_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("aerowall-atmosphere-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+
+        let composite_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("aerowall-composite-bgl"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -342,6 +405,16 @@ impl SharedGpuContext {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
@@ -385,6 +458,46 @@ impl SharedGpuContext {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &atmosphere_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..wgpu::PrimitiveState::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let composite_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("aerowall-composite-wgsl"),
+            source: wgpu::ShaderSource::Wgsl(COMPOSITE_WGSL_SOURCE.into()),
+        });
+
+        let composite_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("aerowall-composite-pl"),
+            bind_group_layouts: &[&composite_bgl],
+            push_constant_ranges: &[],
+        });
+
+        let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("aerowall-composite-pipeline"),
+            layout: Some(&composite_pl),
+            vertex: wgpu::VertexState {
+                module: &composite_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &composite_shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
@@ -479,8 +592,10 @@ impl SharedGpuContext {
             surface_format: format,
             alpha_mode,
             atmosphere_pipeline,
+            composite_pipeline,
             particle_pipeline,
             atmosphere_bgl,
+            composite_bgl,
             particle_bgl,
             particle_buffer,
             bg_sampler,
@@ -532,7 +647,8 @@ impl SharedGpuContext {
             present_mode: wgpu::PresentMode::Fifo,
             alpha_mode: self.alpha_mode,
             view_formats: vec![],
-            desired_maximum_frame_latency: 1,
+            // Double-buffered DXGI flip-model pipelining prevents CPU/GPU lockstep stalls (ADR-018).
+            desired_maximum_frame_latency: 2,
         };
         surface.configure(&self.device, &config);
 
@@ -543,10 +659,27 @@ impl SharedGpuContext {
             mapped_at_creation: false,
         });
 
-        let atmosphere_bind_group = create_atmosphere_bind_group(
+        let (atmo_texture, atmo_view) = create_half_res_atmo_target(
             &self.device,
-            &self.atmosphere_bgl,
+            self.surface_format,
+            config.width,
+            config.height,
+        );
+
+        let atmosphere_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("aerowall-atmosphere-bg"),
+            layout: &self.atmosphere_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+
+        let composite_bind_group = create_composite_bind_group(
+            &self.device,
+            &self.composite_bgl,
             &uniform_buffer,
+            &atmo_view,
             &self.fallback_bg_view,
             &self.bg_sampler,
         );
@@ -573,8 +706,12 @@ impl SharedGpuContext {
             surface,
             config,
             uniform_buffer,
+            atmo_texture,
+            atmo_view,
             atmosphere_bind_group,
+            composite_bind_group,
             particle_bind_group,
+            custom_bg_view: None,
             widgets,
             loaded_bg_path: None,
             bg_dimensions: (1, 1),
@@ -595,14 +732,20 @@ impl SharedGpuContext {
     }
 }
 
-/// Per-surface `wgpu` swapchain, uniforms, custom background binding, and `glyphon` widget pass.
+/// Per-surface `wgpu` swapchain, half-res atmospheric target, uniforms, custom background
+/// binding, and `glyphon` widget pass.
 #[derive(Debug)]
 pub struct WallpaperSurfaceRenderer {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     uniform_buffer: wgpu::Buffer,
+    #[allow(dead_code)]
+    atmo_texture: wgpu::Texture,
+    atmo_view: wgpu::TextureView,
     atmosphere_bind_group: wgpu::BindGroup,
+    composite_bind_group: wgpu::BindGroup,
     particle_bind_group: wgpu::BindGroup,
+    custom_bg_view: Option<wgpu::TextureView>,
     widgets: WidgetRenderer,
     loaded_bg_path: Option<String>,
     bg_dimensions: (u32, u32),
@@ -638,13 +781,15 @@ impl WallpaperSurfaceRenderer {
                         img.height,
                         &img.rgba8,
                     );
-                    self.atmosphere_bind_group = create_atmosphere_bind_group(
+                    self.composite_bind_group = create_composite_bind_group(
                         &gpu.device,
-                        &gpu.atmosphere_bgl,
+                        &gpu.composite_bgl,
                         &self.uniform_buffer,
+                        &self.atmo_view,
                         &view,
                         &gpu.bg_sampler,
                     );
+                    self.custom_bg_view = Some(view);
                     self.bg_dimensions = (img.width, img.height);
                     self.has_custom_bg = true;
                     info!(
@@ -664,10 +809,12 @@ impl WallpaperSurfaceRenderer {
             }
         }
 
-        self.atmosphere_bind_group = create_atmosphere_bind_group(
+        self.custom_bg_view = None;
+        self.composite_bind_group = create_composite_bind_group(
             &gpu.device,
-            &gpu.atmosphere_bgl,
+            &gpu.composite_bgl,
             &self.uniform_buffer,
+            &self.atmo_view,
             &gpu.fallback_bg_view,
             &gpu.bg_sampler,
         );
@@ -687,12 +834,28 @@ impl WallpaperSurfaceRenderer {
         (self.bg_dimensions, self.has_custom_bg)
     }
 
-    /// Reconfigures the swapchain surface after a resize or `SurfaceError::Lost`/`Outdated`.
+    /// Reconfigures the swapchain surface and half-res atmospheric render target after a resize.
     pub fn resize(&mut self, gpu: &SharedGpuContext, width: u32, height: u32) {
         if width > 0 && height > 0 {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&gpu.device, &self.config);
+            let (atmo_texture, atmo_view) =
+                create_half_res_atmo_target(&gpu.device, gpu.surface_format, width, height);
+            let bg_view = self
+                .custom_bg_view
+                .as_ref()
+                .unwrap_or(&gpu.fallback_bg_view);
+            self.composite_bind_group = create_composite_bind_group(
+                &gpu.device,
+                &gpu.composite_bgl,
+                &self.uniform_buffer,
+                &atmo_view,
+                bg_view,
+                &gpu.bg_sampler,
+            );
+            self.atmo_texture = atmo_texture;
+            self.atmo_view = atmo_view;
             self.widgets.resize(&gpu.queue, width, height);
         }
     }
@@ -739,15 +902,37 @@ impl WallpaperSurfaceRenderer {
                 label: Some("aerowall-weather-encoder"),
             });
 
-        let active_particles = active_particle_instance_count_scaled(
+        let active_particles = cinematic_particle_instance_count(
             uniforms.rain_intensity,
             uniforms.snow_intensity,
             particle_density_scale,
         );
 
+        // Pass 1: Half-resolution (0.5x) atmospheric sky, volumetric clouds & haze (75% less iGPU cost)
+        {
+            let mut atmo_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("aerowall-atmosphere-halfres-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.atmo_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            atmo_pass.set_pipeline(&gpu.atmosphere_pipeline);
+            atmo_pass.set_bind_group(0, &self.atmosphere_bind_group, &[]);
+            atmo_pass.draw(0..3, 0..1);
+        }
+
+        // Pass 2: Native-resolution composite + Depth-of-Field particles + HiDPI Liquid Glass widgets
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("aerowall-weather-pass"),
+                label: Some("aerowall-native-composite-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
@@ -761,12 +946,12 @@ impl WallpaperSurfaceRenderer {
                 occlusion_query_set: None,
             });
 
-            // Pass 1: Full-screen sky + FBM clouds + fog + storm + CUSTOM_BG
-            pass.set_pipeline(&gpu.atmosphere_pipeline);
-            pass.set_bind_group(0, &self.atmosphere_bind_group, &[]);
+            // Sub-pass 2a: 1-fetch bilinear upscale + 8-bit dithering + native CUSTOM_BG
+            pass.set_pipeline(&gpu.composite_pipeline);
+            pass.set_bind_group(0, &self.composite_bind_group, &[]);
             pass.draw(0..3, 0..1);
 
-            // Pass 2: Stateless GPU-instanced rain/snow particles (0 CPU per-frame sim)
+            // Sub-pass 2b: Stateless GPU-instanced Depth-of-Field rain/snow particles
             if active_particles > 0 {
                 pass.set_pipeline(&gpu.particle_pipeline);
                 pass.set_bind_group(0, &self.particle_bind_group, &[]);
@@ -774,7 +959,7 @@ impl WallpaperSurfaceRenderer {
                 pass.draw(0..6, 0..active_particles);
             }
 
-            // Layer 3: HiDPI glyphon/cosmic-text desktop widgets + Drop Shadow
+            // Sub-pass 2c: HiDPI glyphon/cosmic-text Liquid Glass widgets
             self.widgets.render(&mut pass);
         }
 
@@ -824,15 +1009,42 @@ fn create_rgba_texture_view(
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-fn create_atmosphere_bind_group(
+fn create_half_res_atmo_target(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    surface_width: u32,
+    surface_height: u32,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let atmo_w = (surface_width / 2).max(1);
+    let atmo_h = (surface_height / 2).max(1);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("aerowall-atmosphere-halfres-rt"),
+        size: wgpu::Extent3d {
+            width: atmo_w,
+            height: atmo_h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+fn create_composite_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     uniform_buffer: &wgpu::Buffer,
+    atmo_view: &wgpu::TextureView,
     bg_view: &wgpu::TextureView,
-    bg_sampler: &wgpu::Sampler,
+    linear_sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("aerowall-atmosphere-bg"),
+        label: Some("aerowall-composite-bg"),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
@@ -841,11 +1053,15 @@ fn create_atmosphere_bind_group(
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::TextureView(bg_view),
+                resource: wgpu::BindingResource::TextureView(atmo_view),
             },
             wgpu::BindGroupEntry {
                 binding: 2,
-                resource: wgpu::BindingResource::Sampler(bg_sampler),
+                resource: wgpu::BindingResource::TextureView(bg_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(linear_sampler),
             },
         ],
     })

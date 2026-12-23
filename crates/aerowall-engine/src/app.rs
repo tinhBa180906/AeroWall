@@ -31,7 +31,7 @@ use winit::window::{Window, WindowAttributes, WindowId};
 use crate::config::EngineConfig;
 use crate::ipc_bridge::{EngineUserEvent, IpcBridgeHandle};
 use crate::renderer::{
-    PARTICLE_COUNT, SLIDER_TRANSITION_DURATION_SECS, SharedGpuContext,
+    FrameTimeTracker, PARTICLE_COUNT, SLIDER_TRANSITION_DURATION_SECS, SharedGpuContext,
     WEATHER_TRANSITION_DURATION_SECS, WallpaperSurfaceRenderer, WeatherTransition, WeatherUniforms,
     WidgetDataContext, compute_day_progress,
 };
@@ -54,6 +54,7 @@ struct MonitorSurface {
     preset_id: String,
     transition: WeatherTransition,
     last_frame_at: Instant,
+    frame_tracker: FrameTimeTracker,
     // CRITICAL DROP ORDER: `renderer` before `window`!
     renderer: WallpaperSurfaceRenderer,
     strategy: Box<dyn WallpaperAttachStrategy>,
@@ -361,6 +362,7 @@ impl EngineApp {
             preset_id: entry.preset_id.clone(),
             transition: WeatherTransition::new(&initial_weather),
             last_frame_at: Instant::now(),
+            frame_tracker: FrameTimeTracker::new(),
             renderer,
             strategy,
             attached,
@@ -438,6 +440,21 @@ impl EngineApp {
 
         let (ws_mb, priv_mb) = current_memory_mb();
         let handles = query_current_process_handle_count().unwrap_or(0);
+        if let Some(session) = self.session.as_ref() {
+            for surface in &session.surfaces {
+                if let Some(stats) = surface.frame_tracker.summary() {
+                    info!(
+                        surface_key = %surface.surface_key,
+                        samples = stats.sample_count,
+                        delivered_fps = format_args!("{:.2}", stats.delivered_fps),
+                        frame_ms_avg = format_args!("{:.2}", stats.frame_ms_avg),
+                        frame_ms_p95 = format_args!("{:.2}", stats.frame_ms_p95),
+                        frame_ms_p99 = format_args!("{:.2}", stats.frame_ms_p99),
+                        "frame pacing summary"
+                    );
+                }
+            }
+        }
         info!(
             handle_count = handles,
             working_set_mb = format_args!("{ws_mb:.2}"),
@@ -778,9 +795,7 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
                 );
 
                 let now = Instant::now();
-                let dt_secs = now
-                    .saturating_duration_since(surface.last_frame_at)
-                    .as_secs_f32();
+                let dt_secs = surface.frame_tracker.record_frame(now);
                 surface.last_frame_at = now;
 
                 let duration = if is_slider {
@@ -874,6 +889,11 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
         };
 
         if all_paused || target_fps == 0 {
+            if let Some(session) = self.session.as_mut() {
+                for surface in &mut session.surfaces {
+                    surface.frame_tracker.reset_gap();
+                }
+            }
             if !self.trimmed_while_paused {
                 self.trimmed_while_paused = true;
                 let _ = trim_current_process_working_set();
@@ -895,6 +915,21 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
             return;
         };
 
+        // Silky VSync frame pacing (ADR-018):
+        // - For standard >= 60 FPS desktop smoothness, let DXGI `PresentMode::Fifo` +
+        //   `desired_maximum_frame_latency = 2` pace strictly to DWM VSync via `request_redraw()`
+        //   and `ControlFlow::Wait` (avoiding Windows' 15.625ms `WaitUntil` timer quantization!).
+        // - For EcoMode (<= 30 FPS) or custom lower limits, use drift-free `WaitUntil` scheduling.
+        if target_fps >= 60 {
+            for idx in active_surface_indices {
+                if let Some(surface) = session.surfaces.get(idx) {
+                    surface.window.request_redraw();
+                }
+            }
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+
         let now = Instant::now();
         if now >= session.next_frame_at {
             for idx in active_surface_indices {
@@ -903,7 +938,8 @@ impl ApplicationHandler<EngineUserEvent> for EngineApp {
                 }
             }
             let frame_interval = Duration::from_micros(1_000_000 / u64::from(target_fps.max(1)));
-            session.next_frame_at = now + frame_interval;
+            session.next_frame_at =
+                (session.next_frame_at + frame_interval).max(now + Duration::from_millis(1));
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(session.next_frame_at));
     }
