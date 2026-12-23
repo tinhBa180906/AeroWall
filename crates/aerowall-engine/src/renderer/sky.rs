@@ -856,12 +856,13 @@ fn create_instance_surface_and_adapter(
     backend_pref: GraphicsBackendPreference,
 ) -> anyhow::Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter)> {
     let backend_order: &[wgpu::Backends] = match backend_pref {
-        // Empirical TD-01 benchmark (ADR-016): GL cuts PrivateUsage by 57% vs DX12 (57 MB vs 133 MB)
-        // while preserving sRGB (`Rgba8UnormSrgb`) and full 2,400-particle + glyphon rendering.
+        // Empirical 24H2 desktop compositor verification (ADR-017): DX12 DXGI flip-model
+        // composites natively under Windows 11 24H2 Progman (`WS_EX_NOREDIRECTIONBITMAP`),
+        // whereas WGL (GL) and Vulkan WSI produced 0.0 pixel delta behind SHELLDLL_DefView.
         GraphicsBackendPreference::Auto => &[
-            wgpu::Backends::GL,
-            wgpu::Backends::VULKAN,
             wgpu::Backends::DX12,
+            wgpu::Backends::VULKAN,
+            wgpu::Backends::GL,
         ],
         GraphicsBackendPreference::Dx12 => &[wgpu::Backends::DX12],
         GraphicsBackendPreference::Vulkan => &[wgpu::Backends::VULKAN],

@@ -316,7 +316,9 @@ impl EngineApp {
                 )
             })?;
 
-        window.set_visible(true);
+        // NOTE: Do NOT call `window.set_visible(true)` after `strategy.attach()`:
+        // `SetWindowPos(..., SWP_SHOWWINDOW)` already displays the child window, while
+        // `winit::Window::set_visible(true)` would clobber `WS_CHILD` and `WS_EX_TOOLWINDOW`.
 
         let (created_gpu, mut renderer) = if let Some(gpu) = existing_gpu {
             (None, gpu.create_surface_renderer(&window)?)
