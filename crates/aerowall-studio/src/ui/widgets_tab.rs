@@ -52,6 +52,62 @@ pub fn show(
                     }
                 }
 
+                if ui
+                    .button("↺ Reset Lock-Screen Layout")
+                    .on_hover_text("Reset Date, Clock, and Weather Badge to the centered Apple Lock-Screen layout")
+                    .clicked()
+                {
+                    let now = Instant::now();
+                    let mut reset_ids = Vec::with_capacity(controller.active_bundle.widgets.len());
+                    for w in &mut controller.active_bundle.widgets {
+                        match w.widget_type {
+                            WidgetType::Date => {
+                                w.pos_x_pct = 0.50;
+                                w.pos_y_pct = 0.21;
+                                w.anchor = WidgetAnchor::Center;
+                                "Segoe UI Variable Display".clone_into(&mut w.font_family);
+                                w.font_size = 20;
+                                w.font_weight = 600;
+                                w.text_align = TextAlign::Center;
+                                "#F4F7FB".clone_into(&mut w.color_hex);
+                                w.opacity = 0.88;
+                                w.shadow_enabled = true;
+                            }
+                            WidgetType::Clock => {
+                                w.pos_x_pct = 0.50;
+                                w.pos_y_pct = 0.31;
+                                w.anchor = WidgetAnchor::Center;
+                                "Segoe UI Variable Display".clone_into(&mut w.font_family);
+                                w.font_size = 112;
+                                w.font_weight = 700;
+                                w.text_align = TextAlign::Center;
+                                "#FFFFFF".clone_into(&mut w.color_hex);
+                                w.opacity = 0.88;
+                                w.shadow_enabled = true;
+                            }
+                            WidgetType::WeatherBadge => {
+                                w.pos_x_pct = 0.50;
+                                w.pos_y_pct = 0.43;
+                                w.anchor = WidgetAnchor::Center;
+                                "Segoe UI Variable Display".clone_into(&mut w.font_family);
+                                w.font_size = 18;
+                                w.font_weight = 500;
+                                w.text_align = TextAlign::Center;
+                                "#F0F4F8".clone_into(&mut w.color_hex);
+                                w.opacity = 0.82;
+                                w.shadow_enabled = true;
+                            }
+                        }
+                        reset_ids.push(w.widget_id.clone());
+                        ipc.send_live_widget(w.clone());
+                    }
+                    for id in reset_ids {
+                        controller.mark_widget_dirty(&id, now);
+                    }
+                    let _ = controller.flush_all_pending_saves();
+                    state.set_info("Reset widgets to Apple Lock-Screen centered layout.");
+                }
+
                 if !controller.monitor_profiles.is_empty() {
                     let mon_label = state.selected_monitor_id.as_deref().unwrap_or("Primary");
                     egui::ComboBox::from_id_salt("widgets_target_monitor")

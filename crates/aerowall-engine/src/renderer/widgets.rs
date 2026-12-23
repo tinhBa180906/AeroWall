@@ -1,14 +1,17 @@
 //! `HiDPI` desktop widget typography renderer powered by `glyphon` + `cosmic-text`.
 //!
-//! Renders Layer 3 inside `SkyRenderer`'s existing single `wgpu::RenderPass`
-//! with shared `aerowall_core::layout` positioning, Safe-Area clamping,
-//! Drop Shadows, dirty-check shaping cache, and periodic `TextAtlas::trim()`.
+//! Renders Sub-pass 2c inside `WallpaperSurfaceRenderer`'s native composite pass with:
+//! - Shared `aerowall_core::layout` positioning & Safe-Area clamping (`TR-03`),
+//! - Apple-inspired 3-layer Liquid Glass optical clock styling (`FEAT-1.1.0`),
+//! - Zero-waste frame fingerprinting (skips `text_renderer.prepare()` completely on unchanged
+//!   frames so steady-state 60 FPS rendering incurs zero CPU shaping or glyph uploads),
+//! - Periodic `TextAtlas::trim()` to prevent GPU memory creep (`NFR-REL-01`).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use aerowall_core::layout::{MonitorRect, clamp_to_safe_area, normalized_to_physical};
-use aerowall_core::models::{TextAlign, WidgetLayout};
+use aerowall_core::models::{TextAlign, WidgetAnchor, WidgetLayout, WidgetType};
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, cosmic_text::Align,
@@ -30,6 +33,32 @@ struct WidgetShapeKey {
     max_width_px: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WidgetRenderFingerprint {
+    widget_id: String,
+    widget_type: WidgetType,
+    shape_key: WidgetShapeKey,
+    pos_x_bits: u32,
+    pos_y_bits: u32,
+    anchor: WidgetAnchor,
+    color_hex: String,
+    opacity_bits: u32,
+    shadow_enabled: bool,
+    shadow_color: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FramePrepareFingerprint {
+    surface_width: u32,
+    surface_height: u32,
+    dpi_scale_bits: u32,
+    safe_left_bits: u32,
+    safe_top_bits: u32,
+    safe_right_bits: u32,
+    safe_bottom_bits: u32,
+    widgets: Vec<WidgetRenderFingerprint>,
+}
+
 struct CachedWidgetEntry {
     key: WidgetShapeKey,
     buffer: Buffer,
@@ -49,11 +78,16 @@ pub struct SharedTextResources {
     pub(crate) font_system: FontSystem,
     pub(crate) swash_cache: SwashCache,
     pub(crate) gpu_cache: Cache,
+    pub(crate) has_segoe_variable_display: bool,
 }
 
 impl fmt::Debug for SharedTextResources {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SharedTextResources")
+            .field(
+                "has_segoe_variable_display",
+                &self.has_segoe_variable_display,
+            )
             .finish_non_exhaustive()
     }
 }
@@ -62,10 +96,17 @@ impl SharedTextResources {
     /// Discovers Windows system fonts once and creates the shared `glyphon::Cache`.
     #[must_use]
     pub fn new(device: &wgpu::Device) -> Self {
+        let font_system = FontSystem::new();
+        let has_segoe_variable_display = font_system.db().faces().any(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("Segoe UI Variable Display"))
+        });
         Self {
-            font_system: FontSystem::new(),
+            font_system,
             swash_cache: SwashCache::new(),
             gpu_cache: Cache::new(device),
+            has_segoe_variable_display,
         }
     }
 }
@@ -76,6 +117,7 @@ pub struct WidgetRenderer {
     atlas: TextAtlas,
     text_renderer: TextRenderer,
     cache: HashMap<String, CachedWidgetEntry>,
+    last_fingerprint: Option<FramePrepareFingerprint>,
     prepare_count: u64,
     surface_width: u32,
     surface_height: u32,
@@ -120,6 +162,7 @@ impl WidgetRenderer {
             atlas,
             text_renderer,
             cache: HashMap::new(),
+            last_fingerprint: None,
             prepare_count: 0,
             surface_width: width.max(1),
             surface_height: height.max(1),
@@ -131,6 +174,7 @@ impl WidgetRenderer {
     pub fn resize(&mut self, queue: &wgpu::Queue, width: u32, height: u32) {
         self.surface_width = width.max(1);
         self.surface_height = height.max(1);
+        self.last_fingerprint = None;
         self.viewport.update(
             queue,
             Resolution {
@@ -141,7 +185,8 @@ impl WidgetRenderer {
     }
 
     /// Shapes dirty widgets, positions them via `aerowall_core::layout`, and prepares
-    /// foreground + Drop Shadow `TextArea`s for the upcoming render pass.
+    /// Liquid Glass / ambient-depth `TextArea`s — skipping `text_renderer.prepare()`
+    /// completely on unchanged frames for zero steady-state CPU/GPU overhead.
     #[allow(clippy::too_many_lines)]
     pub fn prepare(
         &mut self,
@@ -158,36 +203,70 @@ impl WidgetRenderer {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let max_width_px = max_width_f32.round() as u32;
 
-        let mut active_ids = HashSet::with_capacity(widgets.len());
-        let mut draws: Vec<PreparedTextDraw> = Vec::with_capacity(widgets.len() * 2);
-        let mut any_dirty = false;
-
+        // Build lightweight frame fingerprint first to short-circuit unchanged steady-state frames.
+        let mut widget_fps = Vec::with_capacity(widgets.len());
         for layout in widgets {
             if !layout.enabled {
                 continue;
             }
-            active_ids.insert(layout.widget_id.clone());
-
             let formatted_text = format_widget_text(layout, ctx);
-            let shape_key = WidgetShapeKey {
-                text: formatted_text,
-                font_family: layout.font_family.clone(),
-                font_size: layout.font_size,
-                font_weight: layout.font_weight,
-                text_align: layout.text_align,
-                dpi_scale_bits: dpi_scale.to_bits(),
-                max_width_px,
-            };
+            widget_fps.push(WidgetRenderFingerprint {
+                widget_id: layout.widget_id.clone(),
+                widget_type: layout.widget_type,
+                shape_key: WidgetShapeKey {
+                    text: formatted_text,
+                    font_family: layout.font_family.clone(),
+                    font_size: layout.font_size,
+                    font_weight: layout.font_weight,
+                    text_align: layout.text_align,
+                    dpi_scale_bits: dpi_scale.to_bits(),
+                    max_width_px,
+                },
+                pos_x_bits: layout.pos_x_pct.to_bits(),
+                pos_y_bits: layout.pos_y_pct.to_bits(),
+                anchor: layout.anchor,
+                color_hex: layout.color_hex.clone(),
+                opacity_bits: layout.opacity.to_bits(),
+                shadow_enabled: layout.shadow_enabled,
+                shadow_color: layout.shadow_color.clone(),
+            });
+        }
+
+        let frame_fp = FramePrepareFingerprint {
+            surface_width: self.surface_width,
+            surface_height: self.surface_height,
+            dpi_scale_bits: dpi_scale.to_bits(),
+            safe_left_bits: monitor_rect.safe_insets.left.to_bits(),
+            safe_top_bits: monitor_rect.safe_insets.top.to_bits(),
+            safe_right_bits: monitor_rect.safe_insets.right.to_bits(),
+            safe_bottom_bits: monitor_rect.safe_insets.bottom.to_bits(),
+            widgets: widget_fps,
+        };
+
+        if self.has_prepared_areas && self.last_fingerprint.as_ref() == Some(&frame_fp) {
+            return;
+        }
+
+        let mut active_ids = HashSet::with_capacity(frame_fp.widgets.len());
+        let mut draws: Vec<PreparedTextDraw> = Vec::with_capacity(frame_fp.widgets.len() * 3);
+        let mut any_dirty = false;
+
+        for (layout, wfp) in widgets
+            .iter()
+            .filter(|w| w.enabled)
+            .zip(frame_fp.widgets.iter())
+        {
+            active_ids.insert(layout.widget_id.clone());
 
             let needs_reshape = self
                 .cache
                 .get(&layout.widget_id)
-                .is_none_or(|entry| entry.key != shape_key);
+                .is_none_or(|entry| entry.key != wfp.shape_key);
 
             if needs_reshape {
                 any_dirty = true;
                 let physical_size = (f32::from(layout.font_size) * dpi_scale).clamp(12.0, 480.0);
-                let line_height = physical_size * 1.25;
+                let line_height = physical_size * 1.18;
                 let mut buffer = Buffer::new(
                     &mut shared_text.font_system,
                     Metrics::new(physical_size, line_height),
@@ -199,22 +278,17 @@ impl WidgetRenderer {
                     Some(self.surface_height as f32),
                 );
 
-                let family_trimmed = layout.font_family.trim();
-                let family = if family_trimmed.is_empty()
-                    || family_trimmed.eq_ignore_ascii_case("system")
-                    || family_trimmed.eq_ignore_ascii_case("default")
-                {
-                    Family::SansSerif
-                } else {
-                    Family::Name(family_trimmed)
-                };
+                let family = resolve_font_family(
+                    &layout.font_family,
+                    shared_text.has_segoe_variable_display,
+                );
 
                 let attrs = Attrs::new()
                     .family(family)
                     .weight(Weight(layout.font_weight));
                 buffer.set_text(
                     &mut shared_text.font_system,
-                    &shape_key.text,
+                    &wfp.shape_key.text,
                     attrs,
                     Shaping::Advanced,
                 );
@@ -230,19 +304,17 @@ impl WidgetRenderer {
                 buffer.shape_until_scroll(&mut shared_text.font_system, false);
 
                 let measured_size_px = measure_buffer_bounds(&buffer, line_height);
-                // Re-constrain width to measured_w so alignment inside the widget box is exact
-                // and coordinates align cleanly with `normalized_to_physical`.
                 buffer.set_size(
                     &mut shared_text.font_system,
-                    Some(measured_size_px.0.ceil() + 4.0),
-                    Some(measured_size_px.1.ceil() + 4.0),
+                    Some(measured_size_px.0.ceil() + 6.0),
+                    Some(measured_size_px.1.ceil() + 6.0),
                 );
                 buffer.shape_until_scroll(&mut shared_text.font_system, false);
 
                 self.cache.insert(
                     layout.widget_id.clone(),
                     CachedWidgetEntry {
-                        key: shape_key,
+                        key: wfp.shape_key.clone(),
                         buffer,
                         measured_size_px,
                     },
@@ -263,29 +335,54 @@ impl WidgetRenderer {
             let (clamped_x, clamped_y) =
                 clamp_to_safe_area(raw_x, raw_y, entry.measured_size_px, monitor_rect);
 
-            if layout.shadow_enabled {
-                let shadow_rgba = parse_hex_rgba(&layout.shadow_color, layout.opacity * 0.65);
-                let offset = 2.0 * dpi_scale;
+            if layout.widget_type == WidgetType::Clock && layout.shadow_enabled {
+                // Apple-inspired 3-layer Liquid Glass optical clock styling:
+                // 1. Soft Ambient Diffusion Halo (legibility over bright clouds, zero harsh edge)
+                let ambient = parse_hex_rgba(&layout.shadow_color, layout.opacity * 0.22);
                 draws.push(PreparedTextDraw {
                     widget_id: layout.widget_id.clone(),
-                    left: clamped_x + offset,
-                    top: clamped_y + offset,
-                    color: Color::rgba(
-                        shadow_rgba[0],
-                        shadow_rgba[1],
-                        shadow_rgba[2],
-                        shadow_rgba[3],
-                    ),
+                    left: clamped_x,
+                    top: clamped_y + 1.8 * dpi_scale,
+                    color: Color::rgba(ambient[0], ambient[1], ambient[2], ambient[3]),
+                });
+
+                // 2. Subtle Top-Left Specular Glass Rim catching upper sky light
+                let rim = parse_hex_rgba("#FFFFFF", layout.opacity * 0.34);
+                draws.push(PreparedTextDraw {
+                    widget_id: layout.widget_id.clone(),
+                    left: clamped_x - 1.0 * dpi_scale,
+                    top: clamped_y - 1.0 * dpi_scale,
+                    color: Color::rgba(rim[0], rim[1], rim[2], rim[3]),
+                });
+
+                // 3. Frosted Luminous Translucent Core
+                let core = parse_hex_rgba(&layout.color_hex, layout.opacity * 0.84);
+                draws.push(PreparedTextDraw {
+                    widget_id: layout.widget_id.clone(),
+                    left: clamped_x,
+                    top: clamped_y,
+                    color: Color::rgba(core[0], core[1], core[2], core[3]),
+                });
+            } else {
+                // Refined subtle ambient shadow for Date / WeatherBadge (no harsh offset black)
+                if layout.shadow_enabled {
+                    let ambient = parse_hex_rgba(&layout.shadow_color, layout.opacity * 0.28);
+                    draws.push(PreparedTextDraw {
+                        widget_id: layout.widget_id.clone(),
+                        left: clamped_x,
+                        top: clamped_y + 1.1 * dpi_scale,
+                        color: Color::rgba(ambient[0], ambient[1], ambient[2], ambient[3]),
+                    });
+                }
+
+                let fg_rgba = parse_hex_rgba(&layout.color_hex, layout.opacity);
+                draws.push(PreparedTextDraw {
+                    widget_id: layout.widget_id.clone(),
+                    left: clamped_x,
+                    top: clamped_y,
+                    color: Color::rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], fg_rgba[3]),
                 });
             }
-
-            let fg_rgba = parse_hex_rgba(&layout.color_hex, layout.opacity);
-            draws.push(PreparedTextDraw {
-                widget_id: layout.widget_id.clone(),
-                left: clamped_x,
-                top: clamped_y,
-                color: Color::rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], fg_rgba[3]),
-            });
         }
 
         // Remove stale entries for disabled/deleted widgets.
@@ -293,6 +390,7 @@ impl WidgetRenderer {
 
         if draws.is_empty() {
             self.has_prepared_areas = false;
+            self.last_fingerprint = Some(frame_fp);
             return;
         }
 
@@ -331,17 +429,19 @@ impl WidgetRenderer {
         ) {
             warn!("glyphon TextRenderer::prepare failed (skipping widget layer): {err}");
             self.has_prepared_areas = false;
+            self.last_fingerprint = None;
             return;
         }
 
         self.has_prepared_areas = true;
+        self.last_fingerprint = Some(frame_fp);
         self.prepare_count = self.prepare_count.wrapping_add(1);
         if any_dirty && self.prepare_count % ATLAS_TRIM_INTERVAL == 0 {
             self.atlas.trim();
         }
     }
 
-    /// Renders prepared widgets into an active `wgpu::RenderPass` (Layer 3).
+    /// Renders prepared widgets into an active `wgpu::RenderPass` (Sub-pass 2c).
     pub fn render<'pass>(&'pass self, pass: &mut wgpu::RenderPass<'pass>) {
         if !self.has_prepared_areas {
             return;
@@ -350,6 +450,23 @@ impl WidgetRenderer {
             warn!("glyphon TextRenderer::render failed: {err}");
         }
     }
+}
+
+fn resolve_font_family(font_family: &str, has_segoe_variable_display: bool) -> Family<'_> {
+    let trimmed = font_family.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("system")
+        || trimmed.eq_ignore_ascii_case("default")
+    {
+        if has_segoe_variable_display {
+            return Family::Name("Segoe UI Variable Display");
+        }
+        return Family::SansSerif;
+    }
+    if trimmed.eq_ignore_ascii_case("Segoe UI Variable Display") && !has_segoe_variable_display {
+        return Family::Name("Segoe UI");
+    }
+    Family::Name(trimmed)
 }
 
 fn measure_buffer_bounds(buffer: &Buffer, fallback_line_height: f32) -> (f32, f32) {
