@@ -41,6 +41,34 @@ fn file_backed_storage_enforces_wal_foreign_keys_and_idempotent_migrations() -> 
 
     let bundle = storage.get_preset_bundle(DEFAULT_PRESET_ID)?;
     assert_eq!(bundle.widgets.len(), 3);
+
+    // Verify Apple Lock-Screen default seed positions (Date above bold Clock, Weather centered below)
+    let date_w = bundle
+        .widgets
+        .iter()
+        .find(|w| w.widget_type == WidgetType::Date)
+        .ok_or("missing seeded Date widget")?;
+    let clock_w = bundle
+        .widgets
+        .iter()
+        .find(|w| w.widget_type == WidgetType::Clock)
+        .ok_or("missing seeded Clock widget")?;
+    let weather_w = bundle
+        .widgets
+        .iter()
+        .find(|w| w.widget_type == WidgetType::WeatherBadge)
+        .ok_or("missing seeded WeatherBadge widget")?;
+
+    assert!(
+        date_w.pos_y_pct < clock_w.pos_y_pct,
+        "Date must sit above Clock in default lock-screen layout"
+    );
+    assert!(
+        clock_w.pos_y_pct < weather_w.pos_y_pct,
+        "WeatherBadge must sit below Clock in default lock-screen layout"
+    );
+    assert_eq!(clock_w.font_size, 112);
+    assert_eq!(clock_w.font_weight, 700);
     Ok(())
 }
 

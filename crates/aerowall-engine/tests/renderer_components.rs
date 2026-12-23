@@ -3,6 +3,7 @@
 
 use std::error::Error;
 use std::fs;
+use std::time::{Duration, Instant};
 
 use aerowall_core::models::{
     BgFitMode, TempUnit, TextAlign, TimeFormat, WeatherOverride, WidgetAnchor, WidgetLayout,
@@ -15,9 +16,9 @@ use aerowall_engine::renderer::widget_format::{
     format_widget_text, parse_hex_rgba,
 };
 use aerowall_engine::renderer::{
-    PARTICLE_COUNT, ParticleSeed, SLIDER_TRANSITION_DURATION_SECS,
+    FrameTimeTracker, PARTICLE_COUNT, ParticleSeed, SLIDER_TRANSITION_DURATION_SECS,
     WEATHER_TRANSITION_DURATION_SECS, WeatherTransition, WeatherUniforms,
-    active_particle_instance_count, generate_particle_seeds,
+    active_particle_instance_count, cinematic_particle_instance_count, generate_particle_seeds,
 };
 use chrono::Local;
 use tempfile::tempdir;
@@ -171,7 +172,10 @@ fn widget_format_handles_clock_safe_date_vietnamese_unicode_and_hex_rgba() {
     assert_eq!(f_str, "32°F · Clear Sky");
 
     let missing_temp = format_weather_badge(None, TempUnit::C, "Atmosphere", None);
-    assert_eq!(missing_temp, "--°C · Atmosphere");
+    assert_eq!(missing_temp, "Atmosphere");
+
+    let missing_temp_with_city = format_weather_badge(None, TempUnit::C, "Snow", Some("Hà Nội"));
+    assert_eq!(missing_temp_with_city, "Hà Nội · Snow");
 
     // 4. Full format_widget_text dispatch
     let ctx = WidgetDataContext {
@@ -207,4 +211,65 @@ fn widget_format_handles_clock_safe_date_vietnamese_unicode_and_hex_rgba() {
     assert_eq!(parse_hex_rgba("#FF8000", 1.0), [255, 128, 0, 255]);
     assert_eq!(parse_hex_rgba("#000000", 0.5), [0, 0, 0, 128]);
     assert_eq!(parse_hex_rgba("bad-hex", 0.5), [255, 255, 255, 128]);
+}
+
+#[test]
+fn frame_time_tracker_computes_fps_percentiles_and_ignores_pause_gaps() -> TestResult {
+    let mut tracker = FrameTimeTracker::new();
+    assert!(tracker.summary().is_none());
+
+    let t0 = Instant::now();
+    let _ = tracker.record_frame(t0);
+    for i in 1..=60_u64 {
+        let dt = tracker.record_frame(t0 + Duration::from_micros(i * 16_667));
+        assert!((0.001..=0.05).contains(&dt));
+    }
+
+    // Simulate a 2-second pause resume gap: must be ignored in rolling FPS stats
+    tracker.reset_gap();
+    let t_resume = t0 + Duration::from_secs(3);
+    let _ = tracker.record_frame(t_resume);
+    let _ = tracker.record_frame(t_resume + Duration::from_micros(16_667));
+
+    let summary = tracker
+        .summary()
+        .ok_or("summary should exist after recording frames")?;
+    assert_eq!(summary.sample_count, 61);
+    assert!(
+        (summary.delivered_fps - 60.0).abs() < 0.5,
+        "expected ~60 FPS, got {:.2}",
+        summary.delivered_fps
+    );
+    assert!(summary.frame_ms_p95 <= 17.0);
+    assert!(summary.frame_ms_p99 <= 17.0);
+    Ok(())
+}
+
+#[test]
+fn cinematic_particle_scaling_and_stratified_dof_depths() {
+    assert_eq!(cinematic_particle_instance_count(0.0, 0.0, 1.0), 0);
+
+    let light_snow = cinematic_particle_instance_count(0.0, 0.25, 1.0);
+    let heavy_snow = cinematic_particle_instance_count(0.0, 1.0, 1.0);
+    assert!((110..=250).contains(&light_snow));
+    assert!((500..=600).contains(&heavy_snow));
+
+    let heavy_rain = cinematic_particle_instance_count(1.0, 0.0, 1.0);
+    assert!((900..=1000).contains(&heavy_rain));
+
+    let eco_snow = cinematic_particle_instance_count(0.0, 1.0, 0.6);
+    assert!(eco_snow < heavy_snow);
+
+    // Verify 3-layer Depth-of-Field stratification (~60% far, ~33% mid, ~7% foreground bokeh)
+    let seeds = generate_particle_seeds(PARTICLE_COUNT);
+    let far = seeds.iter().filter(|s| s.depth < 0.42).count();
+    let bokeh = seeds.iter().filter(|s| s.depth >= 0.78).count();
+    assert!(
+        far > 1_200,
+        "expected majority far-layer particles, got {far}"
+    );
+    assert!(
+        (100..=260).contains(&bokeh),
+        "expected sparse ~7% foreground bokeh layer, got {bokeh}"
+    );
 }
