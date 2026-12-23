@@ -348,3 +348,43 @@ fn cli_config_parses_edit_layout_and_smoke_flags() {
     );
     assert!(visuals.widgets.noninteractive.fg_stroke.color.r() > 200);
 }
+
+#[test]
+fn widget_position_presets_produce_validated_safe_area_coordinates() {
+    use aerowall_studio::controller::{WidgetPositionPreset, apply_widget_position_preset};
+
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("presets_pos.db");
+    let mut ctrl = StudioController::open(&db_path).expect("open controller");
+    assert_ne!(ctrl.active_bundle.widgets.len(), 0);
+
+    let mut widget = ctrl.active_bundle.widgets[0].clone();
+    for preset in WidgetPositionPreset::ALL {
+        apply_widget_position_preset(&mut widget, preset);
+        assert!(
+            widget.validate().is_ok(),
+            "preset {preset:?} must produce valid widget coordinates"
+        );
+        assert!((0.05..=0.95).contains(&widget.pos_x_pct));
+        assert!((0.08..=0.90).contains(&widget.pos_y_pct));
+    }
+
+    // Verify 1-click hide/show persists cleanly through StudioController.
+    for w in &mut ctrl.active_bundle.widgets {
+        w.enabled = false;
+    }
+    let ids: Vec<String> = ctrl
+        .active_bundle
+        .widgets
+        .iter()
+        .map(|w| w.widget_id.clone())
+        .collect();
+    let now = Instant::now();
+    for id in ids {
+        ctrl.mark_widget_dirty(&id, now);
+    }
+    ctrl.flush_all_pending_saves().expect("flush widget hides");
+
+    let reopened = StudioController::open(&db_path).expect("reopen controller");
+    assert!(reopened.active_bundle.widgets.iter().all(|w| !w.enabled));
+}
