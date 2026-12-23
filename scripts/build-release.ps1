@@ -1,18 +1,19 @@
-# =============================================================================
-# AeroWall v1.0.0 — Reproducible Windows x64 Release Builder
+﻿# =============================================================================
+# AeroWall v1.0.1 — Reproducible Windows x64 Release Builder
 # Produces:
-#   - dist/AeroWall-v1.0.0-win64/                 (staged release folder)
-#   - dist/AeroWall-v1.0.0-win64-portable.zip     (portable archive)
-#   - dist/AeroWall-v1.0.0-win64-setup.exe        (optional, if Inno Setup 6 is installed)
+#   - dist/AeroWall-v1.0.1-win64/                 (staged release folder)
+#   - dist/AeroWall-v1.0.1-win64-portable.zip     (portable archive)
+#   - dist/AeroWall-v1.0.1-win64-setup.exe        (optional, if Inno Setup 6 is installed)
 #   - dist/SHA256SUMS.txt                         (SHA-256 checksums)
 # =============================================================================
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
 Set-Location $RepoRoot
 
-$Version = '1.0.0'
+$Version = '1.0.1'
 $DistDir = Join-Path $RepoRoot 'dist'
 $StageName = "AeroWall-v$Version-win64"
 $StageDir = Join-Path $DistDir $StageName
@@ -48,7 +49,7 @@ Copy-Item (Join-Path $ReleaseTarget 'aerowall-engine.exe') $StageDir
 Copy-Item (Join-Path $ReleaseTarget 'aerowall-studio.exe') $StageDir
 Copy-Item (Join-Path $RepoRoot 'README.md') $StageDir
 Copy-Item (Join-Path $RepoRoot 'docs\USER_GUIDE.md') $StageDir
-Copy-Item (Join-Path $RepoRoot "docs\RELEASE_NOTES_v$Version.md") $StageDir
+Copy-Item (Join-Path $RepoRoot 'docs\RELEASE_NOTES_v1.0.0.md') $StageDir
 
 Write-Host "[3/5] Creating portable archive $ZipPath..." -ForegroundColor Cyan
 if (Test-Path $ZipPath) {
